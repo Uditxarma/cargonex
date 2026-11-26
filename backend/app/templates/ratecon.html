@@ -1,0 +1,46 @@
+{% extends "base.html" %}
+{% from "_macros.html" import stops_table, money_lines %}
+{% block title %}Rate confirmation {{ number }}{% endblock %}
+{% block heading %}Rate Confirmation{% endblock %}
+{% block meta %}Load <strong>#{{ number }}</strong><br>{{ generated_at | date }}{% endblock %}
+{% block body %}
+<div class="grid" style="margin-top:12px">
+  <div class="box">
+    <div class="label">Carrier</div>
+    {% set c = load.carrier %}
+    <strong>{{ c.name if c else "—" }}</strong><br>
+    {% if c %}
+      {% if c.mc_number %}MC {{ c.mc_number }}{% endif %}{% if c.dot_number %} · DOT {{ c.dot_number }}{% endif %}<br>
+      {{ c.contact_name or "" }} {{ c.phone or "" }}<br>{{ c.email or "" }}
+    {% endif %}
+  </div>
+  <div class="box">
+    <div class="label">Dispatcher</div>
+    {% set d = load.dispatcher %}
+    <strong>{{ d.full_name if d else company.name }}</strong><br>
+    {{ company.phone or "" }}<br>{{ d.email if d else (company.email or "") }}
+  </div>
+  <div class="box">
+    <div class="label">Equipment</div>
+    <strong>{{ load.equipment_type or "—" }}</strong><br>
+    <span class="label">Loaded miles</span> {{ "{:,}".format(load.loaded_miles) }}
+  </div>
+</div>
+
+<h2>Stops</h2>
+{{ stops_table(stops) }}
+
+{% if load.dispatch_notes %}<h2>Dispatch notes</h2><div class="note">{{ load.dispatch_notes }}</div>{% endif %}
+
+<h2>Agreed rate</h2>
+<div style="width:55%; margin-left:auto">{{ money_lines(lines, total, "Total carrier pay") }}</div>
+{% endblock %}
+{% block footer %}
+{% if note %}<div class="footer-note">{{ note }}</div>{% endif %}
+<div class="sign">
+  <div>Accepted by (name &amp; signature)</div><div>Driver name</div><div>Driver cell</div>
+</div>
+<div class="sign">
+  <div>Truck #</div><div>Trailer #</div><div>Date</div>
+</div>
+{% endblock %}

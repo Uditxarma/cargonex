@@ -1,0 +1,37 @@
+{% extends "base.html" %}
+{% block title %}Driver settlement — {{ settlement.driver.name }}{% endblock %}
+{% block heading %}Driver Settlement{% endblock %}
+{% block meta %}
+  {{ settlement.period_start | date }} – {{ settlement.period_end | date }}<br>
+  {% if settlement.status == "reversed" %}<strong style="color:#b91c1c">REVERSED</strong>{% else %}Generated {{ settlement.created_at | date }}{% endif %}
+{% endblock %}
+{% block body %}
+  <div class="grid" style="margin-top:12px">
+    <div class="box">
+      <div class="label">Driver</div>
+      <strong>{{ settlement.driver.name }}</strong><br>
+      {% if settlement.driver.phone %}{{ settlement.driver.phone }}<br>{% endif %}
+      {% if settlement.driver.email %}{{ settlement.driver.email }}{% endif %}
+    </div>
+    <div class="box">
+      <div class="label">Net pay</div>
+      <strong style="font-size:16pt">{{ settlement.total_cents | money }}</strong>
+    </div>
+  </div>
+
+  {% for title, lines in sections %}
+    <h2>{{ title }}</h2>
+    <table>
+      <thead><tr><th>Description</th><th class="num">Amount</th></tr></thead>
+      <tbody>
+        {% for line in lines %}
+          <tr><td>{{ line.description }}</td><td class="num">{{ line.amount_cents | money }}</td></tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  {% endfor %}
+
+  <table style="margin-top:14px">
+    <tr class="total"><td>Net pay</td><td class="num">{{ settlement.total_cents | money }}</td></tr>
+  </table>
+{% endblock %}

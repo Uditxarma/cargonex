@@ -1,0 +1,56 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>{% block title %}{% endblock %}</title>
+<style>
+  @page { size: Letter; margin: 14mm 14mm 18mm;
+    @bottom-left { content: "{{ company.name }}"; font-size: 8pt; color: #64748b; }
+    @bottom-right { content: "Page " counter(page) " of " counter(pages); font-size: 8pt; color: #64748b; } }
+  * { box-sizing: border-box; }
+  body { font-family: Inter, "Helvetica Neue", Arial, sans-serif; font-size: 9.5pt; color: #0f172a; line-height: 1.4; margin: 0; }
+  h1 { font-size: 17pt; margin: 0; letter-spacing: .02em; color: #0f1b2d; }
+  h2 { font-size: 10pt; text-transform: uppercase; letter-spacing: .08em; color: #0d9488; margin: 16px 0 6px; border-bottom: 1px solid #e2e8f0; padding-bottom: 3px; }
+  .header { display: flex; justify-content: space-between; align-items: flex-start; border-bottom: 3px solid #0f1b2d; padding-bottom: 10px; }
+  .header .company { font-size: 8.5pt; color: #334155; }
+  .header .company strong { font-size: 11pt; color: #0f1b2d; }
+  .header img { max-height: 48px; max-width: 160px; margin-bottom: 4px; }
+  .doc-title { text-align: right; }
+  .doc-title .meta { font-size: 8.5pt; color: #475569; margin-top: 4px; }
+  .grid { display: flex; gap: 14px; }
+  .grid > div { flex: 1; }
+  .box { border: 1px solid #e2e8f0; border-radius: 4px; padding: 8px 10px; }
+  .label { font-size: 7.5pt; text-transform: uppercase; color: #64748b; letter-spacing: .06em; }
+  table { width: 100%; border-collapse: collapse; }
+  th { text-align: left; font-size: 7.5pt; text-transform: uppercase; color: #64748b; letter-spacing: .05em; border-bottom: 1px solid #cbd5e1; padding: 4px 6px; }
+  td { padding: 5px 6px; border-bottom: 1px solid #f1f5f9; vertical-align: top; }
+  .num { text-align: right; white-space: nowrap; }
+  .total td { font-weight: 700; border-top: 2px solid #0f1b2d; border-bottom: none; font-size: 10.5pt; }
+  .muted { color: #64748b; }
+  .note { background: #f8fafc; border-left: 3px solid #0d9488; padding: 6px 10px; white-space: pre-wrap; }
+  .sign { display: flex; gap: 18px; margin-top: 28px; }
+  .sign > div { flex: 1; border-top: 1px solid #0f172a; padding-top: 3px; font-size: 8pt; color: #475569; }
+  .footer-note { margin-top: 18px; font-size: 8pt; color: #475569; white-space: pre-wrap; }
+  .generated { font-size: 7.5pt; color: #94a3b8; margin-top: 8px; }
+</style>
+</head>
+<body>
+  <div class="header">
+    <div class="company">
+      {% if logo %}<img src="{{ logo }}" alt=""><br>{% endif %}
+      <strong>{{ company.name }}</strong><br>
+      {% if company.address1 %}{{ company.address1 }}{% if company.address2 %}, {{ company.address2 }}{% endif %}<br>{% endif %}
+      {% if company.city %}{{ company.city }}, {{ company.state }} {{ company.postal_code }}<br>{% endif %}
+      {% if company.phone %}{{ company.phone }}{% endif %}{% if company.email %} · {{ company.email }}{% endif %}<br>
+      {% if company.mc_number %}MC {{ company.mc_number }}{% endif %}{% if company.dot_number %} · DOT {{ company.dot_number }}{% endif %}
+    </div>
+    <div class="doc-title">
+      <h1>{% block heading %}{% endblock %}</h1>
+      <div class="meta">{% block meta %}{% endblock %}</div>
+    </div>
+  </div>
+  {% block body %}{% endblock %}
+  {% block footer %}{% endblock %}
+  <p class="generated">Generated {{ generated_at.strftime("%b %d, %Y %H:%M") }}</p>
+</body>
+</html>

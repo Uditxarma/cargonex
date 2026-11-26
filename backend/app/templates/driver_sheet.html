@@ -1,0 +1,45 @@
+{% extends "base.html" %}
+{% from "_macros.html" import stops_table %}
+{% block title %}Driver load sheet {{ number }}{% endblock %}
+{% block heading %}Driver Load Sheet{% endblock %}
+{% block meta %}Load <strong>#{{ number }}</strong><br>{{ generated_at | date }}{% endblock %}
+{% block body %}
+<div class="grid" style="margin-top:12px">
+  <div class="box">
+    <div class="label">Driver</div>
+    <strong>{{ load.driver.name if load.driver else "—" }}</strong><br>
+    {% if load.driver %}{{ load.driver.phone or "" }}{% endif %}
+  </div>
+  <div class="box">
+    <div class="label">Truck / trailer</div>
+    <strong>{{ load.truck.unit_number if load.truck else "—" }}</strong> /
+    <strong>{{ load.trailer.unit_number if load.trailer else "—" }}</strong><br>
+    {{ load.equipment_type or "" }}
+  </div>
+  <div class="box">
+    <div class="label">Dispatcher</div>
+    <strong>{{ load.dispatcher.full_name if load.dispatcher else company.name }}</strong><br>
+    {{ company.phone or "" }}
+  </div>
+</div>
+
+<h2>Stops</h2>
+{{ stops_table(stops) }}
+
+{% if load.dispatch_notes %}<h2>Dispatch notes</h2><div class="note">{{ load.dispatch_notes }}</div>{% endif %}
+
+<h2>Your pay</h2>
+<table style="width:60%; margin-left:auto">
+  <tbody>
+    <tr><td>Pay basis</td><td class="num">{{ pay_basis }}</td></tr>
+    {% for a in adjustments %}
+      <tr><td>{{ a.kind | capitalize }}: {{ a.description }}</td><td class="num">{% if a.kind == "deduction" %}−{% endif %}{{ a.amount_cents | money }}</td></tr>
+    {% endfor %}
+    <tr class="total"><td>Standard pay</td><td class="num">{{ standard_pay | money }}</td></tr>
+  </tbody>
+</table>
+{% endblock %}
+{% block footer %}
+{% if note %}<div class="footer-note">{{ note }}</div>{% endif %}
+<div class="sign"><div>Driver signature</div><div>Date</div></div>
+{% endblock %}

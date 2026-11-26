@@ -1,0 +1,39 @@
+# Production and demo: Nginx (React build + /api proxy + TLS) and the backend.
+# Prod uses RDS, so there is no database here. The demo can run Postgres on the same EC2:
+#   docker compose -f docker-compose.prod.yml --profile demo up -d
+# .env is written from SSM Parameter Store at start-up (see docs/DEPLOY.md).
+services:
+  backend:
+    build: ./backend
+    env_file: .env
+    restart: unless-stopped
+    expose: ["8000"]
+    volumes:
+      - storage:/app/storage  # only used when STORAGE_BACKEND=local (demo)
+
+  nginx:
+    build: ./frontend
+    restart: unless-stopped
+    depends_on: [backend]
+    ports: ["80:80", "443:443"]
+    environment:
+      DOMAIN: ${DOMAIN:?set DOMAIN in the shell or .env}
+    volumes:
+      - ./deploy/nginx.conf:/etc/nginx/templates/default.conf.template:ro
+      - ./deploy/proxy_params:/etc/nginx/proxy_params_cargonex:ro
+      - /etc/letsencrypt:/etc/letsencrypt:ro
+
+  db:
+    image: postgres:16
+    profiles: [demo]
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: cargonex
+      POSTGRES_PASSWORD: ${DEMO_DB_PASSWORD:-}  # required for --profile demo
+      POSTGRES_DB: cargonex
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+
+volumes:
+  storage:
+  pgdata:

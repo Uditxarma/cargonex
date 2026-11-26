@@ -1,0 +1,46 @@
+{% extends "base.html" %}
+{% from "_macros.html" import money_lines %}
+{% block title %}Invoice {{ number }}{% endblock %}
+{% block heading %}Invoice{% endblock %}
+{% block meta %}
+  {% if number == "DRAFT" %}<strong style="color:#b45309">DRAFT — not issued</strong>{% else %}Invoice <strong>#{{ number }}</strong>{% endif %}<br>
+  Date {{ invoice_date | date }}<br>Due {{ due_date | date }}
+{% endblock %}
+{% block body %}
+<div class="grid" style="margin-top:12px">
+  <div class="box">
+    <div class="label">Bill to</div>
+    <strong>{{ customer.name }}</strong><br>
+    {% if customer.address1 %}{{ customer.address1 }}{% if customer.address2 %}, {{ customer.address2 }}{% endif %}<br>{% endif %}
+    {% if customer.city %}{{ customer.city }}, {{ customer.state }} {{ customer.postal_code or "" }}<br>{% endif %}
+    {{ customer.contact_name or "" }} {{ customer.email or "" }}
+  </div>
+  <div class="box">
+    <div class="label">Terms</div>
+    Net {{ customer.payment_terms_days }} days<br>
+    <span class="label">Amount due</span> <strong>{{ grand_total | money }}</strong>
+  </div>
+</div>
+
+{% for s in sections %}
+  <h2>Load #{{ s.number }}{% if s.load.customer_ref %} · Your ref {{ s.load.customer_ref }}{% endif %}</h2>
+  <div class="grid">
+    <div>
+      {% for stop in s.stops %}
+        <div><span class="label">{{ "Pickup" if stop.stop_type == "pickup" else "Delivery" }}</span>
+        {{ stop.location.name }} — {{ stop.location.city or "" }}{% if stop.location.state %}, {{ stop.location.state }}{% endif %} · {{ stop.date | date }}
+        {% if stop.reference_numbers %}<span class="muted">· Ref {{ stop.reference_numbers }}</span>{% endif %}</div>
+      {% endfor %}
+      {% if s.load.customer_notes %}<div class="note" style="margin-top:6px">{{ s.load.customer_notes }}</div>{% endif %}
+    </div>
+    <div>{{ money_lines(s.lines, s.total, "Load total") }}</div>
+  </div>
+{% endfor %}
+
+{% if sections | length > 1 %}
+<table style="width:50%; margin:14px 0 0 auto"><tbody><tr class="total"><td>Invoice total</td><td class="num">{{ grand_total | money }}</td></tr></tbody></table>
+{% endif %}
+{% endblock %}
+{% block footer %}
+{% if note %}<div class="footer-note">{{ note }}</div>{% endif %}
+{% endblock %}

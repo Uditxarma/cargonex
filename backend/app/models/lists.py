@@ -1,0 +1,131 @@
+"""Master lists: customers, locations, drivers (+ recurring items), trucks, trailers, carriers."""
+
+import uuid
+from datetime import date
+
+from sqlalchemy import Boolean, CheckConstraint, Date, ForeignKey, Integer, String, Text
+from sqlalchemy.orm import Mapped, mapped_column
+
+from app.db import Base, TimestampMixin
+
+PAY_TYPES = ("per_mile", "percent", "hourly", "flat")
+
+
+class AddressMixin:
+    address1: Mapped[str | None] = mapped_column(String(255))
+    address2: Mapped[str | None] = mapped_column(String(255))
+    city: Mapped[str | None] = mapped_column(String(100))
+    state: Mapped[str | None] = mapped_column(String(50))
+    postal_code: Mapped[str | None] = mapped_column(String(20))
+    country: Mapped[str] = mapped_column(String(2), default="US")
+
+
+class Customer(TimestampMixin, AddressMixin, Base):
+    __tablename__ = "customers"
+
+    name: Mapped[str] = mapped_column(String(255), index=True)
+    contact_name: Mapped[str | None] = mapped_column(String(255))
+    phone: Mapped[str | None] = mapped_column(String(50))
+    email: Mapped[str | None] = mapped_column(String(255))
+    payment_terms_days: Mapped[int] = mapped_column(Integer, default=30)
+    credit_limit_cents: Mapped[int | None] = mapped_column(Integer)
+    notes: Mapped[str | None] = mapped_column(Text)
+    is_active: Mapped[bool] = mapped_column(Boolean, default=True)
+
+
+class Location(TimestampMixin, AddressMixin, Base):
+    """Shippers and consignees share one list."""
+
+    __tablename__ = "locations"
+
+    name: Mapped[str] = mapped_column(String(255), index=True)
+    contact_name: Mapped[str | None] = mapped_column(String(255))
+    phone: Mapped[str | None] = mapped_column(String(50))
+    hours: Mapped[str | None] = mapped_column(String(100))
+    appointment_required: Mapped[bool] = mapped_column(Boolean, default=False)
+    notes: Mapped[str | None] = mapped_column(Text)  # printed on the rate confirmation
+    is_active: Mapped[bool] = mapped_column(Boolean, default=True)
+
+
+class Driver(TimestampMixin, Base):
+    __tablename__ = "drivers"
+    __table_args__ = (
+        CheckConstraint(f"default_pay_type IN {PAY_TYPES}", name="drivers_pay_type_valid"),
+    )
+
+    first_name: Mapped[str] = mapped_column(String(100))
+    last_name: Mapped[str] = mapped_column(String(100), index=True)
+    phone: Mapped[str | None] = mapped_column(String(50))
+    email: Mapped[str | None] = mapped_column(String(255))
+    # cents/mile, basis points, cents/hour or cents/load, depending on the type
+    default_pay_type: Mapped[str] = mapped_column(String(20), default="per_mile")
+    default_pay_rate: Mapped[int] = mapped_column(Integer, default=0)
+    cdl_number: Mapped[str | None] = mapped_column(String(50))
+    cdl_expiry: Mapped[date | None] = mapped_column(Date)
+    medical_card_expiry: Mapped[date | None] = mapped_column(Date)
+    drug_test_date: Mapped[date | None] = mapped_column(Date)
+    is_active: Mapped[bool] = mapped_column(Boolean, default=True)
+
+    @property
+    def name(self) -> str:
+        return f"{self.first_name} {self.last_name}"
+
+
+class DriverRecurringItem(TimestampMixin, Base):
+    """Applied once per settlement, not per load."""
+
+    __tablename__ = "driver_recurring_items"
+    __table_args__ = (
+        CheckConstraint("kind IN ('addition', 'deduction')", name="recurring_kind_valid"),
+    )
+
+    driver_id: Mapped[uuid.UUID] = mapped_column(
+        ForeignKey("drivers.id", ondelete="CASCADE"), index=True
+    )
+    kind: Mapped[str] = mapped_column(String(20))
+    description: Mapped[str] = mapped_column(String(255))
+    amount_cents: Mapped[int] = mapped_column(Integer)
+    is_active: Mapped[bool] = mapped_column(Boolean, default=True)
+
+
+class Truck(TimestampMixin, Base):
+    __tablename__ = "trucks"
+
+    unit_number: Mapped[str] = mapped_column(String(50), unique=True)
+    make: Mapped[str | None] = mapped_column(String(100))
+    model: Mapped[str | None] = mapped_column(String(100))
+    year: Mapped[int | None] = mapped_column(Integer)
+    vin: Mapped[str | None] = mapped_column(String(50))
+    plate: Mapped[str | None] = mapped_column(String(50))
+    plate_state: Mapped[str | None] = mapped_column(String(50))
+    plate_expiry: Mapped[date | None] = mapped_column(Date)
+    inspection_expiry: Mapped[date | None] = mapped_column(Date)
+    insurance_expiry: Mapped[date | None] = mapped_column(Date)
+    is_active: Mapped[bool] = mapped_column(Boolean, default=True)
+
+
+class Trailer(TimestampMixin, Base):
+    __tablename__ = "trailers"
+
+    unit_number: Mapped[str] = mapped_column(String(50), unique=True)
+    trailer_type: Mapped[str | None] = mapped_column(String(50))
+    plate: Mapped[str | None] = mapped_column(String(50))
+    plate_expiry: Mapped[date | None] = mapped_column(Date)
+    inspection_expiry: Mapped[date | None] = mapped_column(Date)
+    is_active: Mapped[bool] = mapped_column(Boolean, default=True)
+
+
+class Carrier(TimestampMixin, AddressMixin, Base):
+    __tablename__ = "carriers"
+
+    name: Mapped[str] = mapped_column(String(255), index=True)
+    contact_name: Mapped[str | None] = mapped_column(String(255))
+    phone: Mapped[str | None] = mapped_column(String(50))
+    email: Mapped[str | None] = mapped_column(String(255))
+    mc_number: Mapped[str | None] = mapped_column(String(50))
+    dot_number: Mapped[str | None] = mapped_column(String(50))
+    tax_id: Mapped[str | None] = mapped_column(String(50))
+    payment_terms_days: Mapped[int] = mapped_column(Integer, default=30)
+    insurance_provider: Mapped[str | None] = mapped_column(String(255))
+    insurance_expiry: Mapped[date | None] = mapped_column(Date)
+    is_active: Mapped[bool] = mapped_column(Boolean, default=True)

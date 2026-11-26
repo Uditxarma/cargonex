@@ -1,0 +1,53 @@
+{% extends "base.html" %}
+{% from "_macros.html" import stops_table %}
+{% block title %}Bill of lading {{ number }}{% endblock %}
+{% block heading %}Bill of Lading{% endblock %}
+{% block meta %}BOL <strong>#{{ number }}</strong><br>Freight terms: <strong>{{ terms }}</strong>{% endblock %}
+{% block body %}
+<div class="grid" style="margin-top:12px">
+  <div class="box">
+    <div class="label">Shipper</div>
+    {% if shipper %}
+      <strong>{{ shipper.location.name }}</strong><br>
+      {{ shipper.location.address1 or "" }}<br>
+      {{ shipper.location.city or "" }}{% if shipper.location.state %}, {{ shipper.location.state }}{% endif %} {{ shipper.location.postal_code or "" }}<br>
+      <span class="label">Pickup</span> {{ shipper.date | date }}
+    {% else %}—{% endif %}
+  </div>
+  <div class="box">
+    <div class="label">Consignee</div>
+    {% if consignee %}
+      <strong>{{ consignee.location.name }}</strong><br>
+      {{ consignee.location.address1 or "" }}<br>
+      {{ consignee.location.city or "" }}{% if consignee.location.state %}, {{ consignee.location.state }}{% endif %} {{ consignee.location.postal_code or "" }}<br>
+      <span class="label">Delivery</span> {{ consignee.date | date }}
+    {% else %}—{% endif %}
+  </div>
+  <div class="box">
+    <div class="label">Carrier</div>
+    <strong>{{ load.carrier.name if load.carrier else company.name }}</strong><br>
+    {% if load.truck %}Truck {{ load.truck.unit_number }}{% endif %}{% if load.trailer %} · Trailer {{ load.trailer.unit_number }}{% endif %}<br>
+    <span class="label">Reference / PO</span> {{ load.customer_ref or "—" }}{% if references %}, {{ references | join(", ") }}{% endif %}
+  </div>
+</div>
+
+<h2>Items</h2>
+<table>
+  <thead><tr><th style="width:14%">Pieces</th><th>Commodity</th><th style="width:22%" class="num">Weight (lbs)</th></tr></thead>
+  <tbody>
+  {% for s in items %}
+    <tr><td>{{ s.pieces or "" }}</td><td>{{ s.commodity or "" }}</td><td class="num">{{ "{:,}".format(s.weight_lbs) if s.weight_lbs else "" }}</td></tr>
+  {% else %}
+    <tr><td colspan="3" class="muted">No items entered.</td></tr>
+  {% endfor %}
+  <tr class="total"><td>{{ total_pieces or "" }}</td><td>Total</td><td class="num">{{ "{:,}".format(total_weight) if total_weight else "" }}</td></tr>
+  </tbody>
+</table>
+
+<h2>Stops</h2>
+{{ stops_table(stops, with_location_notes=false) }}
+{% endblock %}
+{% block footer %}
+{% if note %}<div class="footer-note">{{ note }}</div>{% endif %}
+<div class="sign"><div>Shipper signature / date</div><div>Carrier signature / date</div><div>Consignee signature / date</div></div>
+{% endblock %}

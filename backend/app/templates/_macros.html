@@ -1,0 +1,36 @@
+{% macro stops_table(stops, with_location_notes=true) %}
+<table>
+  <thead><tr><th style="width:4%">#</th><th style="width:12%">Type</th><th>Location</th><th style="width:22%">Date / window</th><th style="width:22%">References</th></tr></thead>
+  <tbody>
+  {% for s in stops %}
+    <tr>
+      <td>{{ loop.index }}</td>
+      <td><strong>{{ "Pickup" if s.stop_type == "pickup" else "Delivery" }}</strong></td>
+      <td>
+        <strong>{{ s.location.name }}</strong><br>
+        {% if s.location.address1 %}{{ s.location.address1 }}{% if s.location.address2 %}, {{ s.location.address2 }}{% endif %}<br>{% endif %}
+        {{ s.location.city or "" }}{% if s.location.state %}, {{ s.location.state }}{% endif %} {{ s.location.postal_code or "" }}
+        {% if s.location.contact_name or s.location.phone %}<br><span class="muted">{{ s.location.contact_name or "" }} {{ s.location.phone or "" }}</span>{% endif %}
+        {% if s.location.hours %}<br><span class="muted">Hours: {{ s.location.hours }}{% if s.location.appointment_required %} · appointment required{% endif %}</span>{% endif %}
+        {% if with_location_notes and s.location.notes %}<div class="note" style="margin-top:3px">{{ s.location.notes }}</div>{% endif %}
+        {% if s.commodity or s.pieces or s.weight_lbs %}<br><span class="muted">{{ s.pieces or "" }}{% if s.pieces %} pcs · {% endif %}{{ s.commodity or "" }}{% if s.weight_lbs %} · {{ "{:,}".format(s.weight_lbs) }} lbs{% endif %}</span>{% endif %}
+        {% if s.notes %}<div class="muted">{{ s.notes }}</div>{% endif %}
+      </td>
+      <td>{{ s.date | date }}{% if s.time_from %}<br>{{ s.time_from | time }}{% if s.time_to %}–{{ s.time_to | time }}{% endif %}{% endif %}</td>
+      <td>{{ s.reference_numbers or "—" }}</td>
+    </tr>
+  {% else %}
+    <tr><td colspan="5" class="muted">No stops entered.</td></tr>
+  {% endfor %}
+  </tbody>
+</table>
+{% endmacro %}
+
+{% macro money_lines(lines, total, total_label="Total") %}
+<table>
+  <tbody>
+  {% for l in lines %}<tr><td>{{ l.description }}</td><td class="num">{{ l.amount | money }}</td></tr>{% endfor %}
+  <tr class="total"><td>{{ total_label }}</td><td class="num">{{ total | money }}</td></tr>
+  </tbody>
+</table>
+{% endmacro %}
