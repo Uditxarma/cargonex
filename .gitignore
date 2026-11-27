@@ -40,6 +40,7 @@ pnpm-debug.log*
 /storage/
 backend/storage/
 backend/uploads/
+backend/cargonex.db
 
 # Logs and temporary files
 *.log

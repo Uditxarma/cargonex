@@ -1,166 +1,186 @@
+"""The Accounts portal: waiting to invoice → invoiced (not sent / sent) → paid, and reopen."""
+
+from typing import Any
+
+import pytest
 from fastapi.testclient import TestClient
-from sqlalchemy import select
 
-from app.db import SessionLocal
-from app.models.accounting import DriverSettlement
-from app.routers.accounting import settlement_html
-from tests.accounting_helpers import (
-    delivered_driver_load,
-    delivered_load,
-    driver_and_truck,
-    window,
-)
-from tests.conftest import login, make_user
-from tests.factories import API, create, move
+from app.models.company import Company
+from tests.conftest import login, make_company, make_user
+from tests.factories import API, Lists, deliver, make_lists, move
+
+ACC = f"{API}/accounting"
 
 
-def test_driver_settlement_1690_generate_and_reverse(client: TestClient) -> None:
-    make_user("a@x.com", "admin")
-    login(client, "a@x.com")
-    driver, truck = driver_and_truck(client)
-    load = delivered_driver_load(client, driver, truck)
-    for kind, desc, cents in [("addition", "Unloading", 10_000),
-                              ("deduction", "Fuel advance", 25_000),
-                              ("reimbursement", "Tolls", 8_000)]:  # fmt: skip
-        r = client.post(f"{API}/loads/{load['id']}/pay-adjustments",
-                        json={"kind": kind, "description": desc,
-                              "amount_cents": cents})  # fmt: skip
-        assert r.status_code == 201, r.text
-
-    report = client.get(f"{API}/accounting/driver-pay",
-                        params={"driver_id": driver["id"], **window()}).json()  # fmt: skip
-    [row] = report["loads"]
-    assert (row["standard_pay_cents"], row["total_cents"]) == (176_000, 169_000)
-
-    body = {"driver_id": driver["id"], "period_start": window()["from"],
-            "period_end": window()["to"], "load_ids": [load["id"]],
-            "include_recurring": True}  # fmt: skip
-    assert client.post(f"{API}/settlements/preview", json=body).json()["total_cents"] == 169_000
-    r = client.post(f"{API}/settlements", json=body)
-    assert r.status_code == 201, r.text
-    settlement = r.json()
-    assert settlement["total_cents"] == 169_000
-    assert sorted(ln["amount_cents"] for ln in settlement["lines"]) == [
-        -25_000,
-        8_000,
-        10_000,
-        176_000,
-    ]
-    assert client.post(f"{API}/settlements", json=body).status_code == 409  # paid once only
-
-    after = client.get(
-        f"{API}/accounting/driver-pay", params={"driver_id": driver["id"], **window()}
-    )
-    assert after.json()["loads"] == []
-    with SessionLocal() as db:
-        s = db.scalars(select(DriverSettlement)).unique().one()
-        html = settlement_html(db, s)
-    assert "$1,690.00" in html and "Fuel advance" in html and "-$250.00" in html
-
-    r = client.post(f"{API}/settlements/{settlement['id']}/reverse")
-    assert r.status_code == 200 and r.json()["status"] == "reversed"
-    again = client.get(
-        f"{API}/accounting/driver-pay", params={"driver_id": driver["id"], **window()}
-    )
-    assert [x["load_id"] for x in again.json()["loads"]] == [load["id"]]
-    assert again.json()["settlements"][0]["status"] == "reversed"
+@pytest.fixture(autouse=True)
+def _no_pdf(monkeypatch: pytest.MonkeyPatch) -> None:
+    # Emailing renders the invoice PDF; WeasyPrint is not needed to test the workflow.
+    monkeypatch.setattr("app.services.pdf.to_pdf", lambda html: b"%PDF-test")
 
 
-def test_recurring_items_apply_once_per_settlement(client: TestClient) -> None:
-    make_user("a@x.com", "admin")
-    login(client, "a@x.com")
-    driver, truck = driver_and_truck(client)
-    loads = [delivered_driver_load(client, driver, truck) for _ in range(2)]
-    client.post(f"{API}/drivers/{driver['id']}/recurring-items",
-                json={"kind": "deduction", "description": "Insurance",
-                      "amount_cents": 5_000})  # fmt: skip
-    body = {"driver_id": driver["id"], "period_start": window()["from"],
-            "period_end": window()["to"], "load_ids": [x["id"] for x in loads]}  # fmt: skip
-    preview = client.post(f"{API}/settlements/preview", json=body).json()
-    assert preview["total_cents"] == 2 * 176_000 - 5_000
-    without = client.post(f"{API}/settlements/preview", json={**body, "include_recurring": False})
-    assert without.json()["total_cents"] == 2 * 176_000
+def _handed_over(client: TestClient, count: int = 1) -> tuple[Company, Lists, list[dict[str, Any]]]:
+    """`count` loads delivered by dispatcher d@x.com and sent to Accounts."""
+    company = make_company()
+    dispatcher = make_user("d@x.com", "dispatcher", company=company)
+    make_user("acc@x.com", "accounts", company=company)
+    lists = make_lists(company, dispatcher)
+    login(client, "d@x.com")
+    loads = [move(client, deliver(client, company, lists), "to_invoice") for _ in range(count)]
+    login(client, "acc@x.com")
+    return company, lists, loads
 
 
-def test_invoice_once_void_keeps_number(client: TestClient) -> None:
-    make_user("a@x.com", "admin")
-    login(client, "a@x.com")
-    driver, truck = driver_and_truck(client)
-    load = move(client, delivered_driver_load(client, driver, truck), "completed")
-    completed = client.get(f"{API}/accounting/receivables?tab=completed").json()
-    assert [r["load_id"] for r in completed] == [load["id"]]
-
-    r = client.post(f"{API}/invoices", json={"load_ids": [load["id"]]})
-    assert r.status_code == 201, r.text
-    first = r.json()
-    assert (first["invoice_number"], first["total_cents"]) == (5001, 220_000)
-    again = client.post(f"{API}/invoices", json={"load_ids": [load["id"]]})
-    assert again.status_code == 409  # a load cannot be invoiced twice
-    invoiced = client.get(f"{API}/accounting/receivables?tab=invoiced").json()
-    assert invoiced[0]["invoice_number"] == 5001 and invoiced[0]["days_outstanding"] == 0
-    # an invoiced load cannot move back to Delivered
-    fresh = client.get(f"{API}/loads/{load['id']}").json()
-    assert "delivered" not in fresh["allowed_moves"]
-
-    assert client.post(f"{API}/invoices/{first['id']}/void").json()["status"] == "void"
-    assert client.get(f"{API}/loads/{load['id']}").json()["status"] == "completed"
-    second = client.post(f"{API}/invoices", json={"load_ids": [load["id"]]}).json()
-    assert second["invoice_number"] == 5002  # 5001 stays with the void invoice
-
-    assert client.post(f"{API}/invoices/{second['id']}/paid").json()["status"] == "paid"
-    assert client.get(f"{API}/accounting/receivables?tab=paid").json()[0]["invoice_number"] == 5002
-    assert client.post(f"{API}/invoices/{second['id']}/void").status_code == 409  # unpay first
-    assert client.post(f"{API}/invoices/{second['id']}/unpaid").json()["status"] == "open"
+def _tab(client: TestClient, tab: str) -> list[dict[str, Any]]:
+    r = client.get(f"{ACC}/loads?tab={tab}")
+    assert r.status_code == 200, r.text
+    rows: list[dict[str, Any]] = r.json()
+    return rows
 
 
-def test_only_completed_loads_of_one_customer_can_be_invoiced(client: TestClient) -> None:
-    make_user("a@x.com", "admin")
-    login(client, "a@x.com")
-    driver, truck = driver_and_truck(client)
-    delivered = delivered_driver_load(client, driver, truck)
-    r = client.post(f"{API}/invoices", json={"load_ids": [delivered["id"]]})
-    assert r.status_code == 409 and "Completed" in r.json()["detail"]
-    a = move(client, delivered, "completed")
-    b = move(client, delivered_driver_load(client, driver, truck), "completed")
-    r = client.post(f"{API}/invoices", json={"load_ids": [a["id"], b["id"]]})
-    assert r.status_code == 400  # factories create a new customer per load
-
-
-def test_carrier_bill_receive_pay_unpay(client: TestClient) -> None:
-    make_user("a@x.com", "admin")
-    login(client, "a@x.com")
-    carrier = create(client, "carriers", name="Road Runner LLC", insurance_expiry="2099-01-01")
-    load = delivered_load(client, assignment_type="carrier", carrier_id=carrier["id"],
-                          carr_rate_cents=180_000)  # fmt: skip
-    unbilled = client.get(f"{API}/accounting/carrier-pay?tab=unbilled").json()
-    assert unbilled[0]["agreed_cents"] == 180_000 and unbilled[0]["bill"] is None
-
-    bill_body = {"load_id": load["id"], "carrier_invoice_number": "RR-9",
-                 "received_date": window()["from"], "amount_cents": 185_000}  # fmt: skip
-    r = client.post(f"{API}/carrier-bills", json=bill_body)
-    assert r.status_code == 201 and "differs" in r.json()["warning"]
-    assert client.post(f"{API}/carrier-bills", json=bill_body).status_code == 409
-    received = client.get(f"{API}/accounting/carrier-pay?tab=received").json()
-    assert received[0]["aging_days"] == 2
-
-    bill_id = r.json()["id"]
-    paid = client.post(f"{API}/carrier-bills/pay",
-                       json={"bill_ids": [bill_id], "paid_reference": "ACH 1"})  # fmt: skip
-    assert paid.status_code == 200 and paid.json()[0]["status"] == "paid"
-    assert (
-        client.get(f"{API}/accounting/carrier-pay?tab=paid").json()[0]["bill"]["paid_reference"]
-        == "ACH 1"
-    )
-    twice = client.post(f"{API}/carrier-bills/pay",
-                        json={"bill_ids": [bill_id], "paid_reference": "x"})  # fmt: skip
-    assert twice.status_code == 409
-    assert client.post(f"{API}/carrier-bills/{bill_id}/unpay").json()["status"] == "received"
-
-
-def test_dispatcher_cannot_use_accounting(client: TestClient) -> None:
+def test_only_admin_and_accounts_reach_the_portal(client: TestClient) -> None:
     make_user("d@x.com", "dispatcher")
     login(client, "d@x.com")
-    assert client.get(f"{API}/accounting/receivables").status_code == 403
-    assert client.get(f"{API}/accounting/carrier-pay").status_code == 403
-    assert client.post(f"{API}/invoices", json={"load_ids": []}).status_code == 403
-    assert client.post(f"{API}/carrier-bills/pay", json={}).status_code == 403
+    assert client.get(f"{ACC}/loads").status_code == 403
+    assert client.post(f"{API}/invoices", json={"load_ids": []}).status_code in (403, 422)
+    make_user("a@x.com", "admin")
+    login(client, "a@x.com")
+    assert client.get(f"{ACC}/loads").status_code == 200
+
+
+def test_full_invoice_workflow(client: TestClient) -> None:
+    _, _, loads = _handed_over(client, count=2)
+    waiting = _tab(client, "to_invoice")
+    assert [r["load_number"] for r in waiting] == [1001, 1002]
+    assert waiting[0]["dispatcher_name"] == "D" and waiting[0]["total_cents"] == 1_240_000
+
+    r = client.post(f"{API}/invoices", json={"load_ids": [x["id"] for x in loads]})
+    assert r.status_code == 201, r.text
+    inv = r.json()
+    assert (inv["invoice_number"], inv["total_cents"], inv["sent_at"]) == (5001, 2_480_000, None)
+    assert _tab(client, "to_invoice") == []
+    assert {x["invoice_status"] for x in _tab(client, "not_sent")} == {"open"}
+    load = client.get(f"{API}/loads/{loads[0]['id']}").json()
+    assert (load["status"], load["invoice_number"]) == ("invoiced", 5001)
+
+    # Billing the same loads twice is refused.
+    again = client.post(f"{API}/invoices", json={"load_ids": [loads[0]["id"]]})
+    assert again.status_code == 409
+
+    r = client.post(f"{API}/invoices/{inv['id']}/sent")
+    assert r.status_code == 200 and r.json()["sent_at"]
+    assert _tab(client, "not_sent") == [] and len(_tab(client, "sent")) == 2
+    assert client.post(f"{API}/invoices/{inv['id']}/unsent").json()["sent_at"] is None
+
+    r = client.post(f"{API}/invoices/{inv['id']}/paid")
+    assert r.json()["status"] == "paid" and r.json()["sent_at"]  # paid implies it was sent
+    assert len(_tab(client, "paid")) == 2
+    summary = client.get(f"{ACC}/summary").json()
+    assert summary["paid"] == {"count": 2, "total_cents": 2_480_000}
+    assert client.post(f"{API}/invoices/{inv['id']}/void").status_code == 409  # paid
+    assert client.post(f"{API}/invoices/{inv['id']}/unpaid").json()["status"] == "open"
+
+
+def test_emailing_an_invoice_marks_it_sent(client: TestClient) -> None:
+    _, _, loads = _handed_over(client)
+    inv = client.post(f"{API}/invoices", json={"load_ids": [loads[0]["id"]]}).json()
+    r = client.post(f"{API}/invoices/{inv['id']}/email",
+                    json={"to": ["ap@acme.test"], "message": "Please pay."})  # fmt: skip
+    assert r.status_code == 200, r.text
+    assert r.json()["sent"] is False  # SMTP not configured in tests: logged only
+    assert r.json()["invoice"]["sent_at"]
+    events = client.get(f"{API}/loads/{loads[0]['id']}/events").json()
+    assert any("ap@acme.test" in (e["note"] or "") for e in events)
+
+
+def test_one_customer_per_invoice(client: TestClient) -> None:
+    company, _, loads = _handed_over(client)
+    dispatcher2 = make_user("d2@x.com", "dispatcher", company=company)
+    other = make_lists(company, dispatcher2, name="Other Customer")
+    login(client, "d2@x.com")
+    second = move(client, deliver(client, company, other), "to_invoice")
+    login(client, "acc@x.com")
+    r = client.post(f"{API}/invoices", json={"load_ids": [loads[0]["id"], second["id"]]})
+    assert r.status_code == 400
+
+
+def test_void_puts_loads_back_in_the_queue(client: TestClient) -> None:
+    _, _, loads = _handed_over(client)
+    inv = client.post(f"{API}/invoices", json={"load_ids": [loads[0]["id"]]}).json()
+    r = client.post(f"{API}/invoices/{inv['id']}/void")
+    assert r.status_code == 200 and r.json()["status"] == "void"
+    assert [x["load_id"] for x in _tab(client, "to_invoice")] == [loads[0]["id"]]
+    # Numbers are never reused.
+    again = client.post(f"{API}/invoices", json={"load_ids": [loads[0]["id"]]}).json()
+    assert again["invoice_number"] == 5002
+
+
+def test_reopen_sends_the_load_back_to_its_dispatcher(client: TestClient) -> None:
+    _, _, loads = _handed_over(client)
+    load = client.get(f"{API}/loads/{loads[0]['id']}").json()
+    r = client.post(f"{API}/loads/{load['id']}/reopen",
+                    json={"version": load["version"], "reason": "Wrong rate"})  # fmt: skip
+    assert r.status_code == 204, r.text
+    assert _tab(client, "to_invoice") == []
+    assert client.get(f"{API}/loads/{load['id']}").status_code == 404  # no longer with Accounts
+
+    login(client, "d@x.com")
+    back = client.get(f"{API}/loads/{load['id']}").json()
+    assert back["status"] == "delivered" and back["locked_reason"] is None
+    events = client.get(f"{API}/loads/{load['id']}/events").json()
+    assert "Wrong rate" in events[0]["note"]
+    # The dispatcher can fix it and send it again.
+    assert move(client, back, "to_invoice")["status"] == "to_invoice"
+
+
+def test_reopening_an_invoiced_load_voids_its_invoice(client: TestClient) -> None:
+    _, _, loads = _handed_over(client, count=2)
+    inv = client.post(f"{API}/invoices", json={"load_ids": [x["id"] for x in loads]}).json()
+    first = client.get(f"{API}/loads/{loads[0]['id']}").json()
+
+    client.post(f"{API}/invoices/{inv['id']}/paid")
+    r = client.post(f"{API}/loads/{first['id']}/reopen",
+                    json={"version": first["version"], "reason": "x"})  # fmt: skip
+    assert r.status_code == 409 and "paid" in r.json()["detail"]
+    client.post(f"{API}/invoices/{inv['id']}/unpaid")
+
+    r = client.post(f"{API}/loads/{first['id']}/reopen",
+                    json={"version": first["version"], "reason": "Customer disputes"})  # fmt: skip
+    assert r.status_code == 204, r.text
+    # The other load on that invoice waits to be invoiced again.
+    assert [x["load_id"] for x in _tab(client, "to_invoice")] == [loads[1]["id"]]
+    assert _tab(client, "not_sent") == []
+
+    make_user("a@x.com", "admin")
+    login(client, "a@x.com")  # the admin can reopen too
+    second = client.get(f"{API}/loads/{loads[1]['id']}").json()
+    r = client.post(f"{API}/loads/{second['id']}/reopen",
+                    json={"version": second["version"], "reason": "Recheck"})  # fmt: skip
+    assert r.status_code == 204
+
+
+def test_dispatcher_cannot_reopen(client: TestClient) -> None:
+    _, _, loads = _handed_over(client)
+    login(client, "d@x.com")
+    r = client.post(f"{API}/loads/{loads[0]['id']}/reopen", json={"version": 1, "reason": "x"})
+    assert r.status_code == 403
+
+
+def test_all_accounts_users_share_one_portal_but_not_other_companies(client: TestClient) -> None:
+    company, _, loads = _handed_over(client, count=2)
+    make_user("acc2@x.com", "accounts", company=company)
+    client.post(f"{API}/invoices", json={"load_ids": [loads[0]["id"]]})
+    seen = {}
+    for email in ("acc@x.com", "acc2@x.com"):
+        login(client, email)
+        seen[email] = (
+            [r["load_id"] for r in _tab(client, "to_invoice")],
+            [r["load_id"] for r in _tab(client, "not_sent")],
+            client.get(f"{ACC}/summary").json(),
+        )
+    assert seen["acc@x.com"] == seen["acc2@x.com"]
+    assert seen["acc@x.com"][0] == [loads[1]["id"]]
+
+    make_user("acc@other.com", "accounts", company=make_company("Other Co"))
+    login(client, "acc@other.com")
+    assert _tab(client, "to_invoice") == [] and _tab(client, "not_sent") == []
+    assert client.get(f"{API}/loads/{loads[0]['id']}").status_code == 404

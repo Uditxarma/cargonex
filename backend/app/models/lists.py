@@ -1,12 +1,25 @@
-"""Master lists: customers, locations, drivers (+ recurring items), trucks, trailers, carriers."""
+"""Master lists: customers, locations, drivers, trucks, trailers, carriers. One set per company."""
 
 import uuid
 from datetime import date
+from typing import TYPE_CHECKING
 
-from sqlalchemy import Boolean, CheckConstraint, Date, ForeignKey, Integer, String, Text
-from sqlalchemy.orm import Mapped, mapped_column
+from sqlalchemy import (
+    Boolean,
+    CheckConstraint,
+    Date,
+    ForeignKey,
+    Integer,
+    String,
+    Text,
+    UniqueConstraint,
+)
+from sqlalchemy.orm import Mapped, mapped_column, relationship
 
-from app.db import Base, TimestampMixin
+from app.db import Base, CompanyMixin, TimestampMixin
+
+if TYPE_CHECKING:
+    from app.models.user import User
 
 PAY_TYPES = ("per_mile", "percent", "hourly", "flat")
 
@@ -17,13 +30,17 @@ class AddressMixin:
     city: Mapped[str | None] = mapped_column(String(100))
     state: Mapped[str | None] = mapped_column(String(50))
     postal_code: Mapped[str | None] = mapped_column(String(20))
-    country: Mapped[str] = mapped_column(String(2), default="US")
+    country: Mapped[str] = mapped_column(String(2), default="AE")
 
 
-class Customer(TimestampMixin, AddressMixin, Base):
+class Customer(CompanyMixin, TimestampMixin, AddressMixin, Base):
     __tablename__ = "customers"
 
     name: Mapped[str] = mapped_column(String(255), index=True)
+    # The dispatcher who books this customer's loads (set by the client admin).
+    dispatcher_id: Mapped[uuid.UUID | None] = mapped_column(
+        ForeignKey("users.id", ondelete="SET NULL"), index=True
+    )
     contact_name: Mapped[str | None] = mapped_column(String(255))
     phone: Mapped[str | None] = mapped_column(String(50))
     email: Mapped[str | None] = mapped_column(String(255))
@@ -32,8 +49,14 @@ class Customer(TimestampMixin, AddressMixin, Base):
     notes: Mapped[str | None] = mapped_column(Text)
     is_active: Mapped[bool] = mapped_column(Boolean, default=True)
 
+    dispatcher: Mapped["User | None"] = relationship(lazy="joined")
 
-class Location(TimestampMixin, AddressMixin, Base):
+    @property
+    def dispatcher_name(self) -> str | None:
+        return self.dispatcher.full_name if self.dispatcher else None
+
+
+class Location(CompanyMixin, TimestampMixin, AddressMixin, Base):
     """Shippers and consignees share one list."""
 
     __tablename__ = "locations"
@@ -47,7 +70,7 @@ class Location(TimestampMixin, AddressMixin, Base):
     is_active: Mapped[bool] = mapped_column(Boolean, default=True)
 
 
-class Driver(TimestampMixin, Base):
+class Driver(CompanyMixin, TimestampMixin, Base):
     __tablename__ = "drivers"
     __table_args__ = (
         CheckConstraint(f"default_pay_type IN {PAY_TYPES}", name="drivers_pay_type_valid"),
@@ -71,27 +94,11 @@ class Driver(TimestampMixin, Base):
         return f"{self.first_name} {self.last_name}"
 
 
-class DriverRecurringItem(TimestampMixin, Base):
-    """Applied once per settlement, not per load."""
-
-    __tablename__ = "driver_recurring_items"
-    __table_args__ = (
-        CheckConstraint("kind IN ('addition', 'deduction')", name="recurring_kind_valid"),
-    )
-
-    driver_id: Mapped[uuid.UUID] = mapped_column(
-        ForeignKey("drivers.id", ondelete="CASCADE"), index=True
-    )
-    kind: Mapped[str] = mapped_column(String(20))
-    description: Mapped[str] = mapped_column(String(255))
-    amount_cents: Mapped[int] = mapped_column(Integer)
-    is_active: Mapped[bool] = mapped_column(Boolean, default=True)
-
-
-class Truck(TimestampMixin, Base):
+class Truck(CompanyMixin, TimestampMixin, Base):
     __tablename__ = "trucks"
+    __table_args__ = (UniqueConstraint("company_id", "unit_number", name="trucks_unit_unique"),)
 
-    unit_number: Mapped[str] = mapped_column(String(50), unique=True)
+    unit_number: Mapped[str] = mapped_column(String(50))
     make: Mapped[str | None] = mapped_column(String(100))
     model: Mapped[str | None] = mapped_column(String(100))
     year: Mapped[int | None] = mapped_column(Integer)
@@ -104,10 +111,11 @@ class Truck(TimestampMixin, Base):
     is_active: Mapped[bool] = mapped_column(Boolean, default=True)
 
 
-class Trailer(TimestampMixin, Base):
+class Trailer(CompanyMixin, TimestampMixin, Base):
     __tablename__ = "trailers"
+    __table_args__ = (UniqueConstraint("company_id", "unit_number", name="trailers_unit_unique"),)
 
-    unit_number: Mapped[str] = mapped_column(String(50), unique=True)
+    unit_number: Mapped[str] = mapped_column(String(50))
     trailer_type: Mapped[str | None] = mapped_column(String(50))
     plate: Mapped[str | None] = mapped_column(String(50))
     plate_expiry: Mapped[date | None] = mapped_column(Date)
@@ -115,7 +123,7 @@ class Trailer(TimestampMixin, Base):
     is_active: Mapped[bool] = mapped_column(Boolean, default=True)
 
 
-class Carrier(TimestampMixin, AddressMixin, Base):
+class Carrier(CompanyMixin, TimestampMixin, AddressMixin, Base):
     __tablename__ = "carriers"
 
     name: Mapped[str] = mapped_column(String(255), index=True)

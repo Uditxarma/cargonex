@@ -3,7 +3,7 @@ import { AlertTriangle, Clock } from 'lucide-react'
 import { type ReactNode, useState } from 'react'
 import { Link } from 'react-router-dom'
 import { type Dashboard, getDashboard, type Week } from '../../api/dashboard'
-import { useMe } from '../../auth/useMe'
+import { useAccess } from '../../auth/useMe'
 import { PageHeader, QueryState } from '../../components/ui'
 import { fmtDate, fmtShort, isoDate, monthRange } from '../../lib/dates'
 import { money, percent } from '../../lib/money'
@@ -22,7 +22,7 @@ function presetRange(p: Exclude<Preset, 'custom'>) {
 }
 
 export function DashboardPage() {
-  const role = useMe().data!.role
+  const { role } = useAccess()
   const [preset, setPreset] = useState<Preset>('this')
   const [range, setRange] = useState(presetRange('this'))
   const query = useQuery({
@@ -81,7 +81,7 @@ export function DashboardPage() {
         }
       />
       <QueryState query={query}>
-        {(d) => <DashboardBody d={d} showMoney={role !== 'dispatcher'} />}
+        {(d) => <DashboardBody d={d} showMoney={role === 'admin'} />}
       </QueryState>
     </div>
   )
@@ -110,7 +110,11 @@ function DashboardBody({ d, showMoney }: { d: Dashboard; showMoney: boolean }) {
           link="/board"
         />
         <Tile
-          label="Delivered, not invoiced"
+          label={
+            money$
+              ? 'Delivered, not invoiced'
+              : 'Delivered, not sent to Accounts'
+          }
           value={
             money$
               ? money(d.delivered_not_invoiced_cents)

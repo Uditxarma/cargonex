@@ -69,15 +69,16 @@ describe('driver pay (spec 6.4)', () => {
 })
 
 describe('parsing and formatting', () => {
-  it('converts dollars to cents in one place', () => {
+  it('converts dirhams to fils in one place', () => {
     expect(toCents('1,234.56')).toBe(123_456)
-    expect(toCents('$10')).toBe(1_000)
+    expect(toCents('AED 10')).toBe(1_000)
     expect(toCents('0.005')).toBe(1)
     expect(toCents('')).toBeNull()
     expect(toCents('abc')).toBeNull()
     expect(toBp('18')).toBe(1800)
     expect(toBp('18.25')).toBe(1825)
-    expect(money(123_456)).toBe('$1,234.56')
+    expect(money(123_456)).toBe('AED 1,234.56')
+    expect(money(-5)).toBe('-AED 0.05')
     expect(money(null)).toBe('—')
   })
 

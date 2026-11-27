@@ -32,9 +32,6 @@
 <table style="width:60%; margin-left:auto">
   <tbody>
     <tr><td>Pay basis</td><td class="num">{{ pay_basis }}</td></tr>
-    {% for a in adjustments %}
-      <tr><td>{{ a.kind | capitalize }}: {{ a.description }}</td><td class="num">{% if a.kind == "deduction" %}−{% endif %}{{ a.amount_cents | money }}</td></tr>
-    {% endfor %}
     <tr class="total"><td>Standard pay</td><td class="num">{{ standard_pay | money }}</td></tr>
   </tbody>
 </table>

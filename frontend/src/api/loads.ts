@@ -1,6 +1,6 @@
 import type { FscType, PayType, RateType, SideTotal } from '../lib/money'
 import type { Status } from '../lib/status'
-import { api, qs } from './client'
+import { api, apiUrl, qs } from './client'
 import type { Page } from './lists'
 
 export type Ref = { id: string; name: string; phone: string | null }
@@ -35,16 +35,8 @@ export type ChargeIn = {
   amount_cents: number
 }
 
-export type Adjustment = {
-  id: string
-  kind: 'addition' | 'deduction' | 'reimbursement'
-  description: string
-  amount_cents: number
-}
-
 export type LoadIn = {
   customer_id: string
-  dispatcher_id: string | null
   customer_ref: string | null
   equipment_type: string | null
   freight_terms: 'prepaid' | 'collect' | 'third_party'
@@ -101,16 +93,17 @@ export type Load = Omit<LoadIn, 'stops' | 'charges'> & {
   carrier: Ref | null
   stops: Stop[]
   charges: (ChargeIn & { id: string })[]
-  pay_adjustments: Adjustment[]
   money: LoadMoney
   allowed_moves: Status[]
   invoice_id: string | null
   invoice_number: number | null
   invoice_status: 'open' | 'paid' | 'void' | null
-  driver_settlement_id: string | null
+  invoice_sent_at: string | null
   delivered_at: string | null
-  completed_at: string | null
+  sent_to_accounts_at: string | null
   locked_reason: string | null
+  /** Admin/Accounts: the load is with Accounts and can be sent back to its dispatcher. */
+  can_reopen: boolean
 }
 
 export type LoadEvent = {
@@ -179,7 +172,9 @@ export const listLoads = (filters: LoadFilters) =>
   api<Page<LoadRow>>(`/loads${qs(filters)}`)
 
 export const loadsCsvUrl = (filters: LoadFilters) =>
-  `/api/v1/loads/export.csv${qs({ ...filters, page: undefined, page_size: undefined })}`
+  apiUrl(
+    `/loads/export.csv${qs({ ...filters, page: undefined, page_size: undefined })}`,
+  )
 
 export const getLoad = (id: string) => api<Load>(`/loads/${id}`)
 
@@ -209,12 +204,11 @@ export const addCheckCall = (
   },
 ) => api<LoadEvent>(`/loads/${id}/events`, { method: 'POST', body })
 
-export const addAdjustment = (id: string, body: Omit<Adjustment, 'id'>) =>
-  api<Adjustment>(`/loads/${id}/pay-adjustments`, { method: 'POST', body })
-
-export const deleteAdjustment = (id: string, adjustmentId: string) =>
-  api<void>(`/loads/${id}/pay-adjustments/${adjustmentId}`, {
-    method: 'DELETE',
+/** Admin/Accounts: send a load that is with Accounts back to its dispatcher. */
+export const reopenLoad = (id: string, version: number, reason: string) =>
+  api<void>(`/loads/${id}/reopen`, {
+    method: 'POST',
+    body: { version, reason },
   })
 
 export const assignmentWarnings = (params: {

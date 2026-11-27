@@ -18,6 +18,54 @@ export class ApiError extends Error {
 // The backend rejects POST/PUT/PATCH/DELETE without this header (CSRF check).
 const HEADERS = { 'X-Requested-With': 'cargonex' }
 
+// ---- Super admin: which client company is open -------------------------------
+// The super admin works inside one company at a time. The choice is sent on every request
+// (X-Company-Id) and on browser-opened links (?as_company=). Kept per browser tab.
+
+const SCOPE_KEY = 'cargonex.company'
+
+export type CompanyScope = { id: string; name: string }
+
+function readScope(): CompanyScope | null {
+  try {
+    const raw = sessionStorage.getItem(SCOPE_KEY)
+    return raw ? (JSON.parse(raw) as CompanyScope) : null
+  } catch {
+    return null
+  }
+}
+
+let scope = readScope()
+const listeners = new Set<() => void>()
+
+export const getCompanyScope = () => scope
+
+export function setCompanyScope(next: CompanyScope | null) {
+  scope = next
+  try {
+    if (next) sessionStorage.setItem(SCOPE_KEY, JSON.stringify(next))
+    else sessionStorage.removeItem(SCOPE_KEY)
+  } catch {
+    // storage blocked: the choice just will not survive a reload
+  }
+  listeners.forEach((l) => l())
+}
+
+/** For useSyncExternalStore. */
+export function subscribeCompanyScope(listener: () => void) {
+  listeners.add(listener)
+  return () => listeners.delete(listener)
+}
+
+function headers(json: boolean): Record<string, string> {
+  const scope = getCompanyScope()
+  return {
+    ...HEADERS,
+    ...(json ? { 'Content-Type': 'application/json' } : {}),
+    ...(scope ? { 'X-Company-Id': scope.id } : {}),
+  }
+}
+
 // Concurrent 401s share one refresh call; a second refresh would reuse a rotated token.
 let refreshing: Promise<boolean> | null = null
 function refreshSession(): Promise<boolean> {
@@ -44,10 +92,7 @@ export async function api<T>(
   const send = () =>
     fetch(`/api/v1${path}`, {
       method,
-      headers:
-        body === undefined || isForm
-          ? HEADERS
-          : { ...HEADERS, 'Content-Type': 'application/json' },
+      headers: headers(body !== undefined && !isForm),
       body: isForm
         ? body
         : body === undefined
@@ -87,4 +132,8 @@ export function qs(params: Record<string, unknown>) {
 }
 
 /** URL for a GET the browser opens itself (PDFs, CSV downloads). Cookies carry the auth. */
-export const apiUrl = (path: string) => `/api/v1${path}`
+export function apiUrl(path: string) {
+  const scope = getCompanyScope()
+  if (!scope) return `/api/v1${path}`
+  return `/api/v1${path}${path.includes('?') ? '&' : '?'}as_company=${scope.id}`
+}

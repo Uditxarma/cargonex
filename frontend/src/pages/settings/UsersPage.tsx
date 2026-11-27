@@ -1,7 +1,7 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import { Copy, Plus } from 'lucide-react'
+import { Plus } from 'lucide-react'
 import { type FormEvent, useState } from 'react'
-import { ROLE_LABEL, type Role, type User } from '../../api/auth'
+import { type CompanyRole, ROLE_LABEL } from '../../api/auth'
 import {
   createUser,
   listUsers,
@@ -11,9 +11,10 @@ import {
 } from '../../api/users'
 import { useMe } from '../../auth/useMe'
 import { Drawer } from '../../components/Drawer'
+import { TempPasswordDrawer } from '../../components/TempPasswordDrawer'
 import { toast } from '../../lib/toast'
 
-const ROLES = Object.keys(ROLE_LABEL) as Role[]
+const ROLES: CompanyRole[] = ['admin', 'dispatcher', 'accounts']
 const fmt = (iso: string | null) =>
   iso ? new Date(iso).toLocaleString() : 'Never'
 
@@ -36,8 +37,14 @@ export function UsersPage() {
     },
   })
   const update = useMutation({
-    mutationFn: ({ id, ...body }: Pick<User, 'id'> & Partial<User>) =>
-      updateUser(id, body),
+    mutationFn: ({
+      id,
+      ...body
+    }: {
+      id: string
+      role?: CompanyRole
+      is_active?: boolean
+    }) => updateUser(id, body),
     onSuccess: (u) => {
       refresh()
       toast(`${u.full_name} updated.`)
@@ -56,7 +63,7 @@ export function UsersPage() {
     invite.mutate({
       full_name: String(f.get('full_name')),
       email: String(f.get('email')),
-      role: f.get('role') as Role,
+      role: f.get('role') as CompanyRole,
     })
   }
 
@@ -66,7 +73,9 @@ export function UsersPage() {
         <div>
           <h1 className="text-xl font-semibold">Users</h1>
           <p className="text-sm text-slate-500">
-            Only admins can add people. New users start as Dispatchers.
+            Your company's people. Admins manage everything; Dispatchers book
+            and move their own loads; Accounts invoices them. Your plan may
+            limit active users.
           </p>
         </div>
         <button
@@ -131,7 +140,7 @@ export function UsersPage() {
                         onChange={(e) =>
                           update.mutate({
                             id: u.id,
-                            role: e.target.value as Role,
+                            role: e.target.value as CompanyRole,
                           })
                         }
                       >
@@ -276,44 +285,7 @@ export function UsersPage() {
         </form>
       </Drawer>
 
-      <Drawer
-        open={secret !== null}
-        title="Temporary password"
-        onClose={() => setSecret(null)}
-      >
-        {secret && (
-          <div className="space-y-4 text-sm">
-            <p>
-              Give this password to <strong>{secret.full_name}</strong> (
-              {secret.email}). They must change it when they first sign in.
-            </p>
-            <div className="flex items-center gap-2 rounded-md border border-slate-200 bg-slate-50 p-3">
-              <code className="flex-1 font-mono text-base break-all">
-                {secret.temporary_password}
-              </code>
-              <button
-                className="btn"
-                onClick={() =>
-                  navigator.clipboard.writeText(secret.temporary_password).then(
-                    () => toast('Copied.'),
-                    () =>
-                      toast('Copy failed; select the text instead.', 'error'),
-                  )
-                }
-              >
-                <Copy size={15} /> Copy
-              </button>
-            </div>
-            <p className="text-amber-700">
-              This is shown once. It is not stored anywhere you can read it
-              again.
-            </p>
-            <button className="btn btn-primary" onClick={() => setSecret(null)}>
-              Done
-            </button>
-          </div>
-        )}
-      </Drawer>
+      <TempPasswordDrawer secret={secret} onClose={() => setSecret(null)} />
     </div>
   )
 }

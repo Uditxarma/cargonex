@@ -2,6 +2,10 @@ import { api, qs } from './client'
 
 export type CompanySettings = {
   name: string
+  // Subscription: read-only here, changed by CARGONEX (the super admin)
+  plan: string
+  subscription_ends_on: string | null
+  max_users: number | null
   address1: string | null
   address2: string | null
   city: string | null

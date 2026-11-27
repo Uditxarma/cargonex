@@ -36,6 +36,7 @@ import {
   updateLoad,
 } from '../../api/loads'
 import { getSettings } from '../../api/settings'
+import { useAccess } from '../../auth/useMe'
 import { EntityPicker } from '../../components/EntityPicker'
 import {
   Field,
@@ -93,7 +94,6 @@ const blankStop = (stop_type: StopIn['stop_type']): Keyed<StopIn> => ({
 
 const EMPTY: Form = {
   customer_id: '',
-  dispatcher_id: null,
   customer_ref: null,
   equipment_type: null,
   freight_terms: 'prepaid',
@@ -184,6 +184,8 @@ export function LoadFormPage() {
 }
 
 function LoadForm({ load, pending }: { load?: Load; pending: boolean }) {
+  // Dispatchers add locations only; customers and carriers come from the admin.
+  const isAdmin = useAccess().role === 'admin'
   const navigate = useNavigate()
   const queryClient = useQueryClient()
   const initial = useMemo(
@@ -414,12 +416,15 @@ function LoadForm({ load, pending }: { load?: Load; pending: boolean }) {
                 ariaLabel="Customer"
                 value={form.customer_id || null}
                 onChange={(id) => set({ customer_id: id ?? '' })}
-                onAddNew={(name) =>
-                  setAdding({
-                    list: 'customers',
-                    name,
-                    onSaved: (id) => set({ customer_id: id }),
-                  })
+                onAddNew={
+                  !isAdmin
+                    ? undefined
+                    : (name) =>
+                        setAdding({
+                          list: 'customers',
+                          name,
+                          onSaved: (id) => set({ customer_id: id }),
+                        })
                 }
               />
             </Field>
@@ -569,12 +574,15 @@ function LoadForm({ load, pending }: { load?: Load; pending: boolean }) {
                     ariaLabel="Carrier"
                     value={form.carrier_id}
                     onChange={(id) => set({ carrier_id: id })}
-                    onAddNew={(name) =>
-                      setAdding({
-                        list: 'carriers',
-                        name,
-                        onSaved: (id) => set({ carrier_id: id }),
-                      })
+                    onAddNew={
+                      !isAdmin
+                        ? undefined
+                        : (name) =>
+                            setAdding({
+                              list: 'carriers',
+                              name,
+                              onSaved: (id) => set({ carrier_id: id }),
+                            })
                     }
                   />
                 </Field>
@@ -892,7 +900,7 @@ function RateBlock({
               set({ [k('fsc_type')]: e.target.value, [k('fsc_value')]: 0 })
             }
           >
-            <option value="flat">$</option>
+            <option value="flat">AED</option>
             <option value="percent">%</option>
           </select>
           <MoneyInput
@@ -1067,7 +1075,7 @@ function DriverBlock({
               label={form.driver_pay_type === 'percent' ? 'Percent' : 'Rate'}
             >
               <MoneyInput
-                prefix={form.driver_pay_type === 'percent' ? '%' : '$'}
+                prefix={form.driver_pay_type === 'percent' ? '%' : 'AED'}
                 value={form.driver_pay_rate}
                 onChange={(c) => set({ driver_pay_rate: c ?? 0 })}
               />

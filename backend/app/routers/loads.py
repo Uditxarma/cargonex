@@ -1,5 +1,12 @@
 """Loads: create (active or pending), edit with optimistic locking, status moves, duplicate,
-check calls, pay adjustments, warnings, board/search listing and CSV export."""
+check calls, warnings, board/summary listing and CSV export.
+
+Who sees what (see visible()):
+- a dispatcher sees only the loads they created, and only until they send the load to
+  Accounts (To Invoice); after that it is gone from their screens;
+- Accounts sees only loads that are with Accounts (To Invoice, Invoiced);
+- the admin sees every load of the company.
+"""
 
 import csv
 import io
@@ -22,12 +29,10 @@ from sqlalchemy.orm import Session
 from app.config import settings as env
 from app.db import get_db
 from app.models.accounting import Invoice
-from app.models.lists import Customer, Location
-from app.models.load import DriverPayAdjustment, Load, LoadCharge, LoadEvent, Stop
+from app.models.lists import Carrier, Customer, Driver, Location, Trailer, Truck
+from app.models.load import Load, LoadCharge, LoadEvent, Stop
 from app.models.user import User
 from app.schemas.loads import (
-    AdjustmentIn,
-    AdjustmentOut,
     EventIn,
     EventOut,
     LoadIn,
@@ -41,24 +46,39 @@ from app.schemas.loads import (
     StopOut,
     Warning,
 )
-from app.security import log_audit, require_role
+from app.security import Ctx, get_owned, log_audit, require_role
 from app.services import rates
 from app.services.numbering import next_load_number
-from app.services.status import BOARD, LABELS, allowed_moves, check_move, is_assigned
+from app.services.status import (
+    BOARD,
+    LABELS,
+    WITH_ACCOUNTS,
+    allowed_moves,
+    check_move,
+    is_assigned,
+)
 from app.services.warnings import assignment_warnings
 
 router = APIRouter(prefix="/loads", tags=["loads"])
-ANY_ROLE = require_role("admin", "dispatcher", "accounting")
+ANY_ROLE = require_role("admin", "dispatcher", "accounts")
 DISPATCH = require_role("admin", "dispatcher")
-MONEY = require_role("admin", "accounting")
 
 STALE = "This load was changed by someone else. Reload to see their changes."
 
 # ---- Helpers ------------------------------------------------------------------------------
 
 
-def get_load(db: Session, load_id: uuid.UUID, *, for_update: bool = False) -> Load:
-    query = select(Load).where(Load.id == load_id)
+def visible(query: Select[tuple[Load]], ctx: Ctx) -> Select[tuple[Load]]:
+    query = query.where(Load.company_id == ctx.company_id)
+    if ctx.role == "dispatcher":
+        query = query.where(Load.dispatcher_id == ctx.user.id, Load.status.not_in(WITH_ACCOUNTS))
+    elif ctx.role == "accounts":
+        query = query.where(Load.status.in_(WITH_ACCOUNTS))
+    return query
+
+
+def get_load(db: Session, load_id: uuid.UUID, ctx: Ctx, *, for_update: bool = False) -> Load:
+    query = visible(select(Load).where(Load.id == load_id), ctx)
     if for_update:
         query = query.with_for_update(of=Load)
     load = db.scalars(query).unique().first()
@@ -90,10 +110,8 @@ def _invoice(db: Session, load: Load) -> Invoice | None:
 
 
 def _locked_reason(load: Load) -> str | None:
-    if load.invoice_id:
-        return "This load is invoiced. Un-invoice it in Receivables to change it."
-    if load.driver_settlement_id:
-        return "This load is in a driver settlement. Reverse the settlement to change it."
+    if load.status in WITH_ACCOUNTS:
+        return "This load is with Accounts. Ask Accounts or an admin to reopen it to change it."
     return None
 
 
@@ -123,19 +141,39 @@ def load_out(db: Session, load: Load, role: str) -> LoadOut:
             })
             for s in load.stops
         ],
-        charges=load.charges, pay_adjustments=load.pay_adjustments,
+        charges=load.charges,
         money=rates.load_money(load), allowed_moves=allowed_moves(load, role),
         invoice_id=load.invoice_id, invoice_number=inv.invoice_number if inv else None,
         invoice_status=inv.status if inv else None,
-        driver_settlement_id=load.driver_settlement_id,
-        delivered_at=load.delivered_at, completed_at=load.completed_at,
+        invoice_sent_at=inv.sent_at if inv else None,
+        delivered_at=load.delivered_at, sent_to_accounts_at=load.sent_to_accounts_at,
         locked_reason=_locked_reason(load),
+        can_reopen=role in ("admin", "accounts") and load.status in WITH_ACCOUNTS,
     )  # fmt: skip
 
 
 def add_event(db: Session, load: Load, user: User | None, event_type: str, **fields: Any) -> None:
     db.add(LoadEvent(load_id=load.id, event_type=event_type,
                      user_id=user.id if user else None, **fields))  # fmt: skip
+
+
+def _check_refs(db: Session, ctx: Ctx, body: LoadIn) -> None:
+    """Every record the load points at must belong to this company. A dispatcher may only
+    book loads for the customers the admin assigned to them."""
+    customer = get_owned(db, Customer, body.customer_id, ctx, "customer")
+    if ctx.role == "dispatcher" and customer.dispatcher_id != ctx.user.id:
+        raise HTTPException(
+            status.HTTP_403_FORBIDDEN,
+            "This customer is not assigned to you. Ask your admin to assign it.",
+        )
+    refs: list[tuple[Any, uuid.UUID | None, str]] = [
+        (Driver, body.driver_id, "driver"), (Truck, body.truck_id, "truck"),
+        (Trailer, body.trailer_id, "trailer"), (Carrier, body.carrier_id, "carrier"),
+        *((Location, s.location_id, "location") for s in body.stops),
+    ]  # fmt: skip
+    for model, row_id, what in refs:
+        if row_id is not None:
+            get_owned(db, model, row_id, ctx, what)
 
 
 def _apply(db: Session, load: Load, body: LoadIn) -> None:
@@ -151,7 +189,7 @@ def _apply(db: Session, load: Load, body: LoadIn) -> None:
     load.charges = [LoadCharge(**c.model_dump()) for c in body.charges]
 
 
-def _validate(db: Session, load: Load) -> None:
+def _validate(db: Session, ctx: Ctx, load: Load) -> None:
     if load.status != "pending":
         kinds = {s.stop_type for s in load.stops}
         if kinds != {"pickup", "delivery"}:
@@ -168,7 +206,7 @@ def _validate(db: Session, load: Load) -> None:
         )
     blocks = [
         w.message
-        for w in assignment_warnings(db, carrier_id=load.carrier_id, exclude_load_id=load.id)
+        for w in assignment_warnings(db, ctx, carrier_id=load.carrier_id, exclude_load_id=load.id)
         if w.level == "block"
     ]
     if blocks:
@@ -210,6 +248,7 @@ SORTS: dict[str, Any] = {
 
 
 def _filtered(
+    ctx: Ctx,
     group: str,
     statuses: list[str],
     date_field: str,
@@ -221,11 +260,11 @@ def _filtered(
     invoice_status: str | None,
     q: str | None,
 ) -> Select[tuple[Load]]:
-    query = select(Load).join(Customer, Customer.id == Load.customer_id)
+    query = visible(select(Load).join(Customer, Customer.id == Load.customer_id), ctx)
     if group == "board":
         query = query.where(Load.status.in_(BOARD))
     elif group == "delivered":
-        query = query.where(Load.status.in_(("delivered", "completed")))
+        query = query.where(Load.status == "delivered")
     else:
         query = query.where(Load.status != "deleted") if "deleted" not in statuses else query
     if statuses:
@@ -324,8 +363,8 @@ class Filters:
                      customer_id, driver_id, carrier_id, invoice_status, q)  # fmt: skip
         self.sort = sort
 
-    def query(self) -> Select[tuple[Load]]:
-        query = _filtered(*self.args)
+    def query(self, ctx: Ctx) -> Select[tuple[Load]]:
+        query = _filtered(ctx, *self.args)
         column = SORTS.get(self.sort.lstrip("-"), Load.load_number)
         order = column.desc().nulls_last() if self.sort.startswith("-") else column.asc()
         return query.order_by(order, Load.created_at.desc())
@@ -336,23 +375,23 @@ def list_loads(
     filters: Filters = Depends(),
     page: int = 1,
     page_size: int = 50,
-    user: User = Depends(ANY_ROLE),
+    ctx: Ctx = Depends(ANY_ROLE),
     db: Session = Depends(get_db),
 ) -> LoadPage:
-    query = filters.query()
+    query = filters.query(ctx)
     total = db.scalar(select(func.count()).select_from(query.order_by(None).subquery())) or 0
     page_size = max(1, min(page_size, 500))
     loads = list(db.scalars(query.offset((max(page, 1) - 1) * page_size).limit(page_size)).unique())
-    return LoadPage(items=_rows(db, loads, user.role), total=total)
+    return LoadPage(items=_rows(db, loads, ctx.role), total=total)
 
 
 @router.get("/export.csv")
 def export_csv(
     filters: Filters = Depends(),
-    user: User = Depends(ANY_ROLE),
+    ctx: Ctx = Depends(ANY_ROLE),
     db: Session = Depends(get_db),
 ) -> Response:
-    loads = list(db.scalars(filters.query().limit(10_000)).unique())
+    loads = list(db.scalars(filters.query(ctx).limit(10_000)).unique())
     out = io.StringIO()
     writer = csv.writer(out)
     writer.writerow([
@@ -360,7 +399,7 @@ def export_csv(
         "pickup_date", "delivery_date", "driver_or_carrier", "truck",
         "customer_total", "margin", "invoice_number", "invoice_status",
     ])  # fmt: skip
-    for r in _rows(db, loads, user.role):
+    for r in _rows(db, loads, ctx.role):
         writer.writerow([
             r.load_number or "", LABELS[r.status], r.customer.name, r.customer_ref or "",
             f"{r.origin.city}, {r.origin.state}" if r.origin else "",
@@ -383,7 +422,7 @@ class MilesIn(BaseModel):
 
 @router.post("/miles")
 def calculate_miles(
-    body: MilesIn, user: User = Depends(DISPATCH), db: Session = Depends(get_db)
+    body: MilesIn, ctx: Ctx = Depends(DISPATCH), db: Session = Depends(get_db)
 ) -> dict[str, int]:
     """Loaded miles across the stops in order, from Google's Distance Matrix API."""
     key = env.google_maps_api_key
@@ -394,7 +433,7 @@ def calculate_miles(
     addresses = []
     for location_id in body.location_ids[:25]:
         loc = db.get(Location, location_id)
-        if loc is None:
+        if loc is None or loc.company_id != ctx.company_id:
             raise HTTPException(400, "One of the stop locations no longer exists.")
         parts = [loc.address1, loc.city, loc.state, loc.postal_code, loc.country]
         addresses.append(", ".join(p for p in parts if p))
@@ -414,18 +453,19 @@ def calculate_miles(
     return {"miles": round(meters / 1609.344)}
 
 
-@router.get("/warnings", response_model=list[Warning], dependencies=[Depends(ANY_ROLE)])
+@router.get("/warnings", response_model=list[Warning])
 def warnings_for_selection(
     driver_id: uuid.UUID | None = None,
     truck_id: uuid.UUID | None = None,
     trailer_id: uuid.UUID | None = None,
     carrier_id: uuid.UUID | None = None,
     load_id: uuid.UUID | None = None,
+    ctx: Ctx = Depends(DISPATCH),
     db: Session = Depends(get_db),
 ) -> list[Warning]:
     """For the load form, before the selection is saved."""
     return assignment_warnings(
-        db, driver_id=driver_id, truck_id=truck_id, trailer_id=trailer_id,
+        db, ctx, driver_id=driver_id, truck_id=truck_id, trailer_id=trailer_id,
         carrier_id=carrier_id, exclude_load_id=load_id,
     )  # fmt: skip
 
@@ -438,31 +478,32 @@ def create_load(
     body: LoadIn,
     request: Request,
     pending: bool = False,
-    user: User = Depends(DISPATCH),
+    ctx: Ctx = Depends(DISPATCH),
     db: Session = Depends(get_db),
 ) -> LoadOut:
-    load = Load(status="pending" if pending else "open", version=1)
+    _check_refs(db, ctx, body)
+    load = Load(status="pending" if pending else "open", version=1, company_id=ctx.company_id,
+                dispatcher_id=ctx.user.id)  # fmt: skip
     _apply(db, load, body)
-    load.dispatcher_id = body.dispatcher_id or user.id
     db.add(load)
     db.flush()
-    _validate(db, load)
+    _validate(db, ctx, load)
     if not pending:
-        load.load_number = next_load_number(db)
-    add_event(db, load, user, "status_change", to_status=load.status, note="Load created")
-    log_audit(db, request, "load_created", actor_id=user.id, entity_type="load",
-              entity_id=load.id, details={"load_number": load.load_number,
-                                          "status": load.status})  # fmt: skip
+        load.load_number = next_load_number(db, ctx.company_id)
+    add_event(db, load, ctx.user, "status_change", to_status=load.status, note="Load created")
+    log_audit(db, request, "load_created", actor_id=ctx.user.id, company_id=ctx.company_id,
+              entity_type="load", entity_id=load.id,
+              details={"load_number": load.load_number, "status": load.status})  # fmt: skip
     _commit(db)
     db.refresh(load)
-    return load_out(db, load, user.role)
+    return load_out(db, load, ctx.role)
 
 
 @router.get("/{load_id}", response_model=LoadOut)
 def read_load(
-    load_id: uuid.UUID, user: User = Depends(ANY_ROLE), db: Session = Depends(get_db)
+    load_id: uuid.UUID, ctx: Ctx = Depends(ANY_ROLE), db: Session = Depends(get_db)
 ) -> LoadOut:
-    return load_out(db, get_load(db, load_id), user.role)
+    return load_out(db, get_load(db, load_id, ctx), ctx.role)
 
 
 @router.patch("/{load_id}", response_model=LoadOut)
@@ -470,24 +511,24 @@ def update_load(
     load_id: uuid.UUID,
     body: LoadUpdate,
     request: Request,
-    user: User = Depends(DISPATCH),
+    ctx: Ctx = Depends(DISPATCH),
     db: Session = Depends(get_db),
 ) -> LoadOut:
-    load = get_load(db, load_id, for_update=True)
+    load = get_load(db, load_id, ctx, for_update=True)
     if load.version != body.version:
         raise HTTPException(status.HTTP_409_CONFLICT, STALE)
     if reason := _locked_reason(load):
         raise HTTPException(status.HTTP_409_CONFLICT, reason)
-    body.dispatcher_id = body.dispatcher_id or load.dispatcher_id
+    _check_refs(db, ctx, body)
     _apply(db, load, body)
     load.version += 1
     db.flush()
-    _validate(db, load)
-    log_audit(db, request, "load_changed", actor_id=user.id, entity_type="load",
-              entity_id=load.id)  # fmt: skip
+    _validate(db, ctx, load)
+    log_audit(db, request, "load_changed", actor_id=ctx.user.id, company_id=ctx.company_id,
+              entity_type="load", entity_id=load.id)  # fmt: skip
     _commit(db)
     db.refresh(load)
-    return load_out(db, load, user.role)
+    return load_out(db, load, ctx.role)
 
 
 @router.post("/{load_id}/status", response_model=LoadOut)
@@ -495,70 +536,74 @@ def change_status(
     load_id: uuid.UUID,
     body: StatusIn,
     request: Request,
-    user: User = Depends(ANY_ROLE),
+    ctx: Ctx = Depends(DISPATCH),
     db: Session = Depends(get_db),
 ) -> LoadOut:
-    load = get_load(db, load_id, for_update=True)
+    load = get_load(db, load_id, ctx, for_update=True)
     if load.version != body.version:
         raise HTTPException(status.HTTP_409_CONFLICT, STALE)
-    check_move(load, body.to, user.role)
+    check_move(load, body.to, ctx.role)
     before, now = load.status, datetime.now(UTC)
 
     if before == "pending" and body.to == "open":
         load.status = "open"
-        _validate(db, load)  # an active load needs its stops
-        load.load_number = next_load_number(db)
+        _validate(db, ctx, load)  # an active load needs its stops
+        load.load_number = next_load_number(db, ctx.company_id)
     if body.to in ("refused", "deleted"):
         load.previous_status = before
     elif before in ("refused", "deleted"):
         load.previous_status = None
-    if body.to == "delivered" and before != "completed":
+    if body.to == "delivered":
         load.delivered_at = now
     elif before == "delivered" and body.to == "on_route":
         load.delivered_at = None
-    if body.to == "completed":
-        load.completed_at = now
-    elif before == "completed":
-        load.completed_at = None
+    note = None
+    if body.to == "to_invoice":  # handed to Accounts; leaves the dispatcher's screens
+        load.sent_to_accounts_at = now
+        note = "Sent to Accounts for invoicing"
 
     load.status = body.to
     load.version += 1
-    add_event(db, load, user, "status_change", from_status=before, to_status=body.to)
-    log_audit(db, request, "load_status_changed", actor_id=user.id, entity_type="load",
-              entity_id=load.id, details={"from": before, "to": body.to,
-                                          "load_number": load.load_number})  # fmt: skip
+    add_event(db, load, ctx.user, "status_change", from_status=before, to_status=body.to,
+              note=note)  # fmt: skip
+    log_audit(db, request, "load_status_changed", actor_id=ctx.user.id,
+              company_id=ctx.company_id, entity_type="load", entity_id=load.id,
+              details={"from": before, "to": body.to,
+                       "load_number": load.load_number})  # fmt: skip
     _commit(db)
     db.refresh(load)
-    return load_out(db, load, user.role)
+    return load_out(db, load, ctx.role)
 
 
 @router.post("/{load_id}/duplicate", response_model=LoadOut, status_code=201)
 def duplicate_load(
     load_id: uuid.UUID,
     request: Request,
-    user: User = Depends(DISPATCH),
+    ctx: Ctx = Depends(DISPATCH),
     db: Session = Depends(get_db),
 ) -> LoadOut:
     """Same customer, rates, stops and charges; no dates, no assignment, a new number."""
-    src = get_load(db, load_id)
+    src = get_load(db, load_id, ctx)
     body = LoadIn.model_validate({
         **{c: getattr(src, c) for c in LoadIn.model_fields if c not in ("stops", "charges")},
         "assignment_type": "none", "driver_id": None, "truck_id": None, "trailer_id": None,
-        "carrier_id": None, "dispatcher_id": user.id,
+        "carrier_id": None,
         "stops": [{**{k: getattr(s, k) for k in ("stop_type", "location_id", "time_from",
                    "time_to", "commodity", "pieces", "weight_lbs", "notes")}} for s in src.stops],
         "charges": [{"side": c.side, "description": c.description,
                      "amount_cents": c.amount_cents} for c in src.charges],
     })  # fmt: skip
-    return create_load(body, request, pending=src.status == "pending", user=user, db=db)
+    return create_load(body, request, pending=src.status == "pending", ctx=ctx, db=db)
 
 
 # ---- Events (history and check calls) -----------------------------------------------------
 
 
-@router.get("/{load_id}/events", response_model=list[EventOut], dependencies=[Depends(ANY_ROLE)])
-def list_events(load_id: uuid.UUID, db: Session = Depends(get_db)) -> list[EventOut]:
-    get_load(db, load_id)
+@router.get("/{load_id}/events", response_model=list[EventOut])
+def list_events(
+    load_id: uuid.UUID, ctx: Ctx = Depends(ANY_ROLE), db: Session = Depends(get_db)
+) -> list[EventOut]:
+    get_load(db, load_id, ctx)
     events = db.scalars(
         select(LoadEvent).where(LoadEvent.load_id == load_id).order_by(LoadEvent.created_at.desc())
     )
@@ -569,73 +614,27 @@ def list_events(load_id: uuid.UUID, db: Session = Depends(get_db)) -> list[Event
 def add_check_call(
     load_id: uuid.UUID,
     body: EventIn,
-    user: User = Depends(DISPATCH),
+    ctx: Ctx = Depends(ANY_ROLE),
     db: Session = Depends(get_db),
 ) -> EventOut:
-    load = get_load(db, load_id)
+    load = get_load(db, load_id, ctx)
+    if body.event_type == "check_call" and ctx.role == "accounts":
+        raise HTTPException(403, "Accounts can add notes, not check calls.")
     if body.event_type == "check_call" and not (body.city or body.note):
         raise HTTPException(400, "Give at least a city or a note for the check call.")
-    event = LoadEvent(load_id=load.id, user_id=user.id, **body.model_dump())
+    event = LoadEvent(load_id=load.id, user_id=ctx.user.id, **body.model_dump())
     db.add(event)
     db.commit()
     db.refresh(event)
     return _event_out(event)
 
 
-# ---- Driver pay adjustments (before settlement) -------------------------------------------
-
-
-@router.get("/{load_id}/pay-adjustments", response_model=list[AdjustmentOut],
-            dependencies=[Depends(ANY_ROLE)])  # fmt: skip
-def list_adjustments(load_id: uuid.UUID, db: Session = Depends(get_db)) -> Any:
-    return get_load(db, load_id).pay_adjustments
-
-
-@router.post("/{load_id}/pay-adjustments", response_model=AdjustmentOut, status_code=201)
-def add_adjustment(
-    load_id: uuid.UUID,
-    body: AdjustmentIn,
-    request: Request,
-    user: User = Depends(MONEY),
-    db: Session = Depends(get_db),
-) -> Any:
-    load = get_load(db, load_id)
-    if load.driver_settlement_id:
-        raise HTTPException(409, "This load is already settled. Reverse the settlement first.")
-    if load.assignment_type != "driver":
-        raise HTTPException(400, "Pay adjustments are for loads run by a company driver.")
-    item = DriverPayAdjustment(load_id=load.id, **body.model_dump())
-    db.add(item)
-    log_audit(db, request, "pay_adjustment_added", actor_id=user.id, entity_type="load",
-              entity_id=load.id, details=body.model_dump())  # fmt: skip
-    db.commit()
-    return item
-
-
-@router.delete("/{load_id}/pay-adjustments/{item_id}", status_code=204)
-def delete_adjustment(
-    load_id: uuid.UUID,
-    item_id: uuid.UUID,
-    request: Request,
-    user: User = Depends(MONEY),
-    db: Session = Depends(get_db),
-) -> None:
-    load = get_load(db, load_id)
-    if load.driver_settlement_id:
-        raise HTTPException(409, "This load is already settled. Reverse the settlement first.")
-    item = db.get(DriverPayAdjustment, item_id)
-    if item is None or item.load_id != load.id:
-        raise HTTPException(404, "That adjustment was not found.")
-    db.delete(item)
-    log_audit(db, request, "pay_adjustment_removed", actor_id=user.id, entity_type="load",
-              entity_id=load.id, details={"description": item.description})  # fmt: skip
-    db.commit()
-
-
-@router.get("/{load_id}/warnings", response_model=list[Warning], dependencies=[Depends(ANY_ROLE)])
-def load_warnings(load_id: uuid.UUID, db: Session = Depends(get_db)) -> list[Warning]:
-    load = get_load(db, load_id)
+@router.get("/{load_id}/warnings", response_model=list[Warning])
+def load_warnings(
+    load_id: uuid.UUID, ctx: Ctx = Depends(ANY_ROLE), db: Session = Depends(get_db)
+) -> list[Warning]:
+    load = get_load(db, load_id, ctx)
     return assignment_warnings(
-        db, driver_id=load.driver_id, truck_id=load.truck_id, trailer_id=load.trailer_id,
+        db, ctx, driver_id=load.driver_id, truck_id=load.truck_id, trailer_id=load.trailer_id,
         carrier_id=load.carrier_id, exclude_load_id=load.id,
     )  # fmt: skip

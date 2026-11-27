@@ -1,12 +1,26 @@
 import { api } from './client'
 
-export type Role = 'admin' | 'dispatcher' | 'accounting'
+/** super_admin is the CARGONEX owner; the other roles belong to one client company. */
+export type Role = 'super_admin' | 'admin' | 'dispatcher' | 'accounts'
+export type CompanyRole = Exclude<Role, 'super_admin'>
+
+export type CompanyBrief = {
+  id: string
+  name: string
+  plan: string
+  is_active: boolean
+  subscription_ends_on: string | null
+  billing_status: string
+  /** unpaid: only the admin may sign in, and only to pay on the Billing page */
+  access: 'ok' | 'unpaid' | 'suspended'
+}
 
 export type User = {
   id: string
   email: string
   full_name: string
   role: Role
+  company: CompanyBrief | null // null for the super admin
   is_active: boolean
   must_change_password: boolean
   last_login_at: string | null
@@ -14,9 +28,10 @@ export type User = {
 }
 
 export const ROLE_LABEL: Record<Role, string> = {
+  super_admin: 'Super Admin',
   admin: 'Admin',
   dispatcher: 'Dispatcher',
-  accounting: 'Accounting',
+  accounts: 'Accounts',
 }
 
 export const login = (email: string, password: string) =>

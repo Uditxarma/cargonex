@@ -1,7 +1,8 @@
 import { useMutation, useQueryClient } from '@tanstack/react-query'
 import { type FormEvent } from 'react'
-import { Navigate, useLocation, useNavigate } from 'react-router-dom'
+import { Link, Navigate, useLocation, useNavigate } from 'react-router-dom'
 import { login } from '../api/auth'
+import { setCompanyScope } from '../api/client'
 import { FullPage } from '../components/FullPage'
 import { ME_KEY, useMe } from './useMe'
 
@@ -15,6 +16,7 @@ export function LoginPage() {
     mutationFn: ({ email, password }: { email: string; password: string }) =>
       login(email, password),
     onSuccess: (user) => {
+      setCompanyScope(null) // a fresh sign-in never inherits an opened company
       queryClient.setQueryData(ME_KEY, user)
       navigate(user.must_change_password ? '/change-password' : from, {
         replace: true,
@@ -76,6 +78,12 @@ export function LoginPage() {
         >
           {mutation.isPending ? 'Signing in…' : 'Sign in'}
         </button>
+        <p className="text-center text-xs text-slate-500">
+          New to CARGONEX?{' '}
+          <Link to="/signup" className="text-teal-700 hover:underline">
+            Start a subscription · AED 350/month
+          </Link>
+        </p>
       </form>
     </FullPage>
   )

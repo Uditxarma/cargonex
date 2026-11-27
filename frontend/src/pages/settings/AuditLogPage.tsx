@@ -11,8 +11,7 @@ const ACTIONS = [
   'load_status',
   'load_',
   'invoice',
-  'settlement',
-  'carrier_bill',
+  'load_reopened',
   'settings',
   'file',
 ]

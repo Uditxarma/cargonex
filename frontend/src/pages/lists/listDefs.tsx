@@ -20,6 +20,7 @@ export type FieldKind =
   | 'textarea'
   | 'select'
   | 'payrate'
+  | 'dispatcher'
 
 export type FieldDef = {
   key: string
@@ -50,8 +51,8 @@ const ADDRESS: FieldDef[] = [
   { key: 'address1', label: 'Address', wide: true },
   { key: 'address2', label: 'Address line 2', wide: true },
   { key: 'city', label: 'City' },
-  { key: 'state', label: 'State' },
-  { key: 'postal_code', label: 'ZIP' },
+  { key: 'state', label: 'Emirate / state' },
+  { key: 'postal_code', label: 'P.O. box / postal code' },
   { key: 'country', label: 'Country' },
 ]
 
@@ -64,6 +65,7 @@ export const LISTS: { [L in ListName]: ListDef<L> } = {
     singular: 'customer',
     columns: [
       { label: 'Name', render: (r) => r.name, className: 'font-medium' },
+      { label: 'Dispatcher', render: (r) => r.dispatcher_name ?? '—' },
       { label: 'City', render: place },
       { label: 'Contact', render: (r) => r.contact_name ?? '—' },
       { label: 'Phone', render: (r) => r.phone ?? '—' },
@@ -72,6 +74,13 @@ export const LISTS: { [L in ListName]: ListDef<L> } = {
     ],
     fields: [
       { key: 'name', label: 'Name', required: true, wide: true },
+      {
+        key: 'dispatcher_id',
+        label: 'Dispatcher',
+        kind: 'dispatcher',
+        wide: true,
+        hint: 'Only this dispatcher can book loads for this customer.',
+      },
       ...ADDRESS,
       { key: 'contact_name', label: 'Contact name' },
       { key: 'phone', label: 'Phone', kind: 'tel' },
@@ -80,7 +89,7 @@ export const LISTS: { [L in ListName]: ListDef<L> } = {
       { key: 'credit_limit_cents', label: 'Credit limit', kind: 'money' },
       { key: 'notes', label: 'Notes', kind: 'textarea', wide: true },
     ],
-    defaults: { country: 'US', payment_terms_days: 30, is_active: true },
+    defaults: { country: 'AE', payment_terms_days: 30, is_active: true },
   },
   locations: {
     title: 'Locations',
@@ -114,7 +123,7 @@ export const LISTS: { [L in ListName]: ListDef<L> } = {
         hint: 'Printed on the rate confirmation, e.g. “Door 3, ask for Bob”.',
       },
     ],
-    defaults: { country: 'US', appointment_required: false, is_active: true },
+    defaults: { country: 'AE', appointment_required: false, is_active: true },
   },
   drivers: {
     title: 'Drivers',
@@ -244,7 +253,7 @@ export const LISTS: { [L in ListName]: ListDef<L> } = {
       { key: 'insurance_provider', label: 'Insurance provider' },
       { key: 'insurance_expiry', label: 'Insurance expiry', kind: 'date' },
     ],
-    defaults: { country: 'US', payment_terms_days: 30, is_active: true },
+    defaults: { country: 'AE', payment_terms_days: 30, is_active: true },
     expiryKeys: ['insurance_expiry'],
   },
 }

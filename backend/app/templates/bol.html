@@ -10,7 +10,7 @@
     {% if shipper %}
       <strong>{{ shipper.location.name }}</strong><br>
       {{ shipper.location.address1 or "" }}<br>
-      {{ shipper.location.city or "" }}{% if shipper.location.state %}, {{ shipper.location.state }}{% endif %} {{ shipper.location.postal_code or "" }}<br>
+      {{ shipper.location | place }}<br>
       <span class="label">Pickup</span> {{ shipper.date | date }}
     {% else %}—{% endif %}
   </div>
@@ -19,7 +19,7 @@
     {% if consignee %}
       <strong>{{ consignee.location.name }}</strong><br>
       {{ consignee.location.address1 or "" }}<br>
-      {{ consignee.location.city or "" }}{% if consignee.location.state %}, {{ consignee.location.state }}{% endif %} {{ consignee.location.postal_code or "" }}<br>
+      {{ consignee.location | place }}<br>
       <span class="label">Delivery</span> {{ consignee.date | date }}
     {% else %}—{% endif %}
   </div>

@@ -9,6 +9,7 @@ import {
   uploadLogo,
 } from '../../api/settings'
 import { Field, QueryState } from '../../components/ui'
+import { fmtDate } from '../../lib/dates'
 import { toast } from '../../lib/toast'
 
 export function CompanyPage() {
@@ -81,6 +82,19 @@ function CompanyForm({ initial }: { initial: CompanySettings }) {
     <form onSubmit={submit}>
       {save.error && <p className="alert-error mb-2">{save.error.message}</p>}
 
+      <p className="mb-4 rounded-md border border-slate-200 bg-slate-50 px-3 py-2 text-sm text-slate-600">
+        Subscription: <strong className="capitalize">{initial.plan}</strong>
+        {' · '}
+        {initial.subscription_ends_on
+          ? `renews by ${fmtDate(initial.subscription_ends_on)}`
+          : 'no end date'}
+        {' · '}
+        {initial.max_users == null
+          ? 'unlimited users'
+          : `up to ${initial.max_users} active users`}
+        . Contact CARGONEX to change your plan. Amounts are in{' '}
+        {initial.currency}.
+      </p>
       <Section title="Company profile" hint="Printed on every document.">
         <Field label="Company name" className="col-span-2">
           <input className="input" required {...text('name')} />
@@ -94,10 +108,10 @@ function CompanyForm({ initial }: { initial: CompanySettings }) {
         <Field label="City">
           <input className="input" {...text('city')} />
         </Field>
-        <Field label="State">
+        <Field label="Emirate / state">
           <input className="input" {...text('state')} />
         </Field>
-        <Field label="ZIP">
+        <Field label="P.O. box / postal code">
           <input className="input" {...text('postal_code')} />
         </Field>
         <Field label="Phone">

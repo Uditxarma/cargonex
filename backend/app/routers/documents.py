@@ -14,16 +14,14 @@ from sqlalchemy.orm import Session
 from app.db import get_db
 from app.models.accounting import Invoice
 from app.models.load import Load
-from app.models.user import User
 from app.routers.loads import add_event, get_load
 from app.schemas.auth import Email
-from app.security import require_role
+from app.security import Ctx, require_role
 from app.services import documents, email
-from app.services.numbering import get_settings
 from app.services.pdf import to_pdf
 
 router = APIRouter(prefix="/loads/{load_id}/documents", tags=["documents"])
-ANY_ROLE = require_role("admin", "dispatcher", "accounting")
+ANY_ROLE = require_role("admin", "dispatcher", "accounts")
 
 DocType = Literal["ratecon", "driver-sheet", "bol", "invoice"]
 TITLES = {
@@ -36,7 +34,7 @@ EMAIL_ROLES = {
     "ratecon": {"admin", "dispatcher"},
     "driver-sheet": {"admin", "dispatcher"},
     "bol": {"admin", "dispatcher"},
-    "invoice": {"admin", "dispatcher", "accounting"},
+    "invoice": {"admin", "accounts"},  # invoices are emailed from the Accounts portal
 }
 
 
@@ -80,12 +78,12 @@ def _render(db: Session, load: Load, doc: str) -> tuple[bytes, str]:
 def get_document(
     load_id: uuid.UUID,
     doc: DocType,
-    user: User = Depends(ANY_ROLE),
+    ctx: Ctx = Depends(ANY_ROLE),
     db: Session = Depends(get_db),
 ) -> Response:
-    load = get_load(db, load_id)
+    load = get_load(db, load_id, ctx)
     pdf, filename = _render(db, load, doc)
-    add_event(db, load, user, "document_generated", note=f"{TITLES[doc]} generated")
+    add_event(db, load, ctx.user, "document_generated", note=f"{TITLES[doc]} generated")
     db.commit()
     return Response(
         pdf,
@@ -110,14 +108,15 @@ def email_document(
     load_id: uuid.UUID,
     doc: DocType,
     body: EmailIn,
-    user: User = Depends(ANY_ROLE),
+    ctx: Ctx = Depends(ANY_ROLE),
     db: Session = Depends(get_db),
 ) -> EmailOut:
-    if user.role not in EMAIL_ROLES[doc]:
+    if ctx.role not in EMAIL_ROLES[doc]:
         raise HTTPException(status.HTTP_403_FORBIDDEN, "You cannot email this document.")
-    load = get_load(db, load_id)
+    load = get_load(db, load_id, ctx)
+    user = ctx.user
     pdf, filename = _render(db, load, doc)
-    company = get_settings(db).name
+    company = ctx.company.name
     subject = f"{company}: {TITLES[doc]} for load #{load.load_number or 'pending'}"
     text = (body.message or f"Please find the {TITLES[doc].lower()} attached.") + (
         f"\n\n{user.full_name}\n{company}\n{user.email}"

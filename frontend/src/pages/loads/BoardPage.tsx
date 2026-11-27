@@ -8,7 +8,7 @@ import { Clock, Plus, Search } from 'lucide-react'
 import { useState } from 'react'
 import { Link, useNavigate } from 'react-router-dom'
 import { listLoads, type LoadRow, moveLoad } from '../../api/loads'
-import { useMe } from '../../auth/useMe'
+import { useAccess } from '../../auth/useMe'
 import { PageHeader, QueryState, StatusBadge, Table } from '../../components/ui'
 import { fmtDateTime, fmtShort, hoursSince } from '../../lib/dates'
 import { BOARD_STATUSES, STATUS, type Status } from '../../lib/status'
@@ -18,7 +18,7 @@ const place = (p: LoadRow['origin']) =>
   p ? [p.city, p.state].filter(Boolean).join(', ') || '—' : '—'
 
 export function BoardPage() {
-  const canEdit = useMe().data!.role !== 'accounting'
+  const canEdit = useAccess().role !== 'accounts'
   const navigate = useNavigate()
   const [q, setQ] = useState('')
   const [from, setFrom] = useState('')
@@ -51,7 +51,7 @@ export function BoardPage() {
     <div>
       <PageHeader
         title="Dispatch board"
-        subtitle="Pending through In Yard. Delivered loads move to Accounting → Receivables. Refreshes every 30 seconds."
+        subtitle="Pending through In Yard. Delivered loads are in Load Summary until you send them to Accounts (To Invoice). Refreshes every 30 seconds."
         actions={
           canEdit && (
             <>

@@ -1,17 +1,17 @@
 from pydantic import BaseModel
 
-from app.schemas.auth import Email, Name, Role, UserOut
+from app.schemas.auth import CompanyRole, Email, Name, UserOut
 
 
 class UserCreate(BaseModel):
     email: Email
     full_name: Name
-    role: Role = "dispatcher"
+    role: CompanyRole = "dispatcher"
 
 
 class UserUpdate(BaseModel):
     full_name: Name | None = None
-    role: Role | None = None
+    role: CompanyRole | None = None
     is_active: bool | None = None
 
 

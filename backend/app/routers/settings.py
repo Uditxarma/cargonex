@@ -1,4 +1,5 @@
-"""Company settings, logo and the audit log (admin only, except the read-only company profile)."""
+"""The company's profile, document settings and logo, and its audit log (admin only, except
+the read-only profile). Subscription fields are changed only by the super admin (platform.py)."""
 
 import uuid
 from datetime import date, datetime, time
@@ -11,15 +12,15 @@ from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
 from app.db import get_db
+from app.models.company import Company
 from app.models.user import AuditLog, User
 from app.schemas.lists import Opt, Text
-from app.security import log_audit, require_role
+from app.security import Ctx, log_audit, require_role
 from app.services import storage
-from app.services.numbering import get_settings
 
 router = APIRouter(tags=["settings"])
 admin_only = require_role("admin")
-any_role = require_role("admin", "dispatcher", "accounting")
+any_role = require_role("admin", "dispatcher", "accounts")
 
 
 class SettingsIn(BaseModel):
@@ -50,6 +51,9 @@ class SettingsOut(BaseModel):
     model_config = ConfigDict(from_attributes=True)
 
     name: str
+    plan: str
+    subscription_ends_on: date | None
+    max_users: int | None
     address1: str | None
     address2: str | None
     city: str | None
@@ -73,31 +77,28 @@ class SettingsOut(BaseModel):
     maps_enabled: bool = False
 
 
-def _out(db: Session) -> SettingsOut:
+def _out(company: Company) -> SettingsOut:
     from app.config import settings as env
 
-    s = get_settings(db)
-    out = SettingsOut.model_validate(s)
-    out.has_logo = bool(s.logo_file_key)
+    out = SettingsOut.model_validate(company)
+    out.has_logo = bool(company.logo_file_key)
     out.maps_enabled = bool(env.google_maps_api_key)
     return out
 
 
-@router.get("/settings", response_model=SettingsOut, dependencies=[Depends(any_role)])
-def read_settings(db: Session = Depends(get_db)) -> SettingsOut:
-    out = _out(db)
-    db.commit()  # first read creates the row
-    return out
+@router.get("/settings", response_model=SettingsOut)
+def read_settings(ctx: Ctx = Depends(any_role)) -> SettingsOut:
+    return _out(ctx.company)
 
 
 @router.patch("/settings", response_model=SettingsOut)
 def update_settings(
     body: SettingsIn,
     request: Request,
-    user: User = Depends(admin_only),
+    ctx: Ctx = Depends(admin_only),
     db: Session = Depends(get_db),
 ) -> SettingsOut:
-    s = get_settings(db, for_update=True)
+    s = ctx.company
     changes = {k: v for k, v in body.model_dump(exclude_unset=True).items() if getattr(s, k) != v}
     # Numbers only go up, so a number is never handed out twice.
     for field in ("next_load_number", "next_invoice_number"):
@@ -111,17 +112,18 @@ def update_settings(
     for key, value in changes.items():
         setattr(s, key, value)
     if changes:
-        log_audit(db, request, "settings_changed", actor_id=user.id, entity_type="settings",
+        log_audit(db, request, "settings_changed", actor_id=ctx.user.id,
+                  company_id=ctx.company_id, entity_type="settings",
                   details={k: str(v) for k, v in changes.items()})  # fmt: skip
     db.commit()
-    return _out(db)
+    return _out(s)
 
 
 @router.post("/settings/logo", response_model=SettingsOut)
 async def upload_logo(
     file: UploadFile,
     request: Request,
-    user: User = Depends(admin_only),
+    ctx: Ctx = Depends(admin_only),
     db: Session = Depends(get_db),
 ) -> SettingsOut:
     data = await file.read(storage.MAX_BYTES + 1)
@@ -130,20 +132,20 @@ async def upload_logo(
         raise HTTPException(400, "The logo must be a PNG or JPG image.")
     if len(data) > storage.MAX_BYTES:
         raise HTTPException(413, "Files can be at most 10 MB.")
-    s = get_settings(db, for_update=True)
+    s = ctx.company
     old = s.logo_file_key
-    s.logo_file_key = storage.save(data, content_type, "logo")
-    log_audit(db, request, "settings_changed", actor_id=user.id, entity_type="settings",
-              details={"logo": "uploaded"})  # fmt: skip
+    s.logo_file_key = storage.save(data, content_type, f"companies/{s.id}/logo")
+    log_audit(db, request, "settings_changed", actor_id=ctx.user.id, company_id=ctx.company_id,
+              entity_type="settings", details={"logo": "uploaded"})  # fmt: skip
     db.commit()
     if old:
         storage.delete(old)
-    return _out(db)
+    return _out(s)
 
 
-@router.get("/settings/logo", dependencies=[Depends(any_role)])
-def get_logo(db: Session = Depends(get_db)) -> Response:
-    s = get_settings(db)
+@router.get("/settings/logo")
+def get_logo(ctx: Ctx = Depends(any_role)) -> Response:
+    s = ctx.company
     if not s.logo_file_key:
         raise HTTPException(404, "No logo uploaded.")
     data = storage.load(s.logo_file_key)
@@ -168,7 +170,7 @@ class AuditPage(BaseModel):
     total: int
 
 
-@router.get("/audit-log", response_model=AuditPage, dependencies=[Depends(admin_only)])
+@router.get("/audit-log", response_model=AuditPage)
 def audit_log(
     action: str | None = None,
     user_id: uuid.UUID | None = None,
@@ -176,9 +178,14 @@ def audit_log(
     date_to: date | None = None,
     page: int = 1,
     page_size: int = 50,
+    ctx: Ctx = Depends(admin_only),
     db: Session = Depends(get_db),
 ) -> AuditPage:
-    query = select(AuditLog, User.full_name).outerjoin(User, User.id == AuditLog.user_id)
+    query = (
+        select(AuditLog, User.full_name)
+        .outerjoin(User, User.id == AuditLog.user_id)
+        .where(AuditLog.company_id == ctx.company_id)
+    )
     if action:
         query = query.where(AuditLog.action.ilike(f"%{action}%"))
     if user_id:

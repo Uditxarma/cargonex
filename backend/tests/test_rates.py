@@ -2,9 +2,9 @@
 
 from decimal import Decimal
 
-from app.services.rates import driver_standard_pay, settlement_total, side_total
+from app.services.rates import driver_standard_pay, money_text, side_total
 
-D = 100  # cents per dollar
+D = 100  # fils per dirham
 
 
 def test_customer_total_with_percent_fsc_and_lumper() -> None:
@@ -29,15 +29,18 @@ def test_per_mile_line_haul_and_half_up_rounding() -> None:
     assert side_total("flat", 5, 0, 0, "percent", 5000).fsc == 3  # 2.5 -> 3, not banker's 2
 
 
-def test_driver_settlement_80_percent_example() -> None:
+def test_driver_pay_80_percent_example() -> None:
     customer = side_total("flat", 2_200 * D, 0, 0, "flat", 0)
     standard = driver_standard_pay(
         "percent", 8000, customer=customer, driver_miles=None, loaded_miles=0,
         empty_miles=0, driver_hours=None,
     )  # fmt: skip
     assert standard == 1_760 * D
-    total = settlement_total([standard], [100 * D], [250 * D], [80 * D])
-    assert total == 1_690 * D
+
+
+def test_money_is_shown_in_aed() -> None:
+    assert money_text(123_456) == "AED 1,234.56"
+    assert money_text(-5) == "-AED 0.05"
 
 
 def test_percent_pay_excludes_pass_through_charges() -> None:

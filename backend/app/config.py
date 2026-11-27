@@ -8,7 +8,8 @@ class Settings(BaseSettings):
     model_config = SettingsConfigDict(env_file=("../.env", ".env"), extra="ignore")
 
     app_env: str = "development"
-    database_url: str = "postgresql+psycopg://cargonex:cargonex@localhost:5432/cargonex"
+    # Local default needs no database server. Production sets a PostgreSQL URL (db-setup.sql).
+    database_url: str = "sqlite:///./cargonex.db"
     frontend_origin: str = "http://localhost:5173"
     docs_enabled: bool = False
 
@@ -20,13 +21,16 @@ class Settings(BaseSettings):
     storage_backend: str = "local"  # local | s3
     storage_dir: str = "storage"  # local backend only, relative to backend/
     s3_bucket: str = ""
-    aws_region: str = "us-east-1"
+    aws_region: str = "me-central-1"  # UAE
     smtp_host: str = ""  # blank = log emails instead of sending
     smtp_port: int = 587
     smtp_user: str = ""
     smtp_password: str = ""
     mail_from: str = ""
     google_maps_api_key: str = ""
+    # Stripe (subscriptions). Blank = online payment is off; the pay buttons say so.
+    stripe_secret_key: str = ""
+    stripe_webhook_secret: str = ""
 
     @field_validator("database_url")
     @classmethod

@@ -1,6 +1,8 @@
 """Dashboard tiles, weekly revenue/margin and the "needs attention" list.
 
-Dispatchers get operational numbers only: the money keys are left out of the response.
+The admin sees the whole company. A dispatcher sees only their own loads that are still with
+dispatch, and gets operational numbers only: the money keys are left out of the response.
+Accounts has no dashboard; their home is the Accounts portal.
 """
 
 import uuid
@@ -17,17 +19,16 @@ from app.db import get_db
 from app.models.accounting import Invoice
 from app.models.lists import Carrier, Driver, Trailer, Truck
 from app.models.load import Load, LoadEvent
-from app.models.user import User
-from app.security import require_role
+from app.routers.loads import visible
+from app.security import Ctx, require_role
 from app.services import rates
 from app.services.status import BOARD
 from app.services.warnings import SOON_DAYS
 
 router = APIRouter(tags=["dashboard"])
-ANY_ROLE = require_role("admin", "dispatcher", "accounting")
-MONEY_ROLES = {"admin", "accounting"}
+DASHBOARD_ROLES = require_role("admin", "dispatcher")
 STALE_HOURS = 4
-DONE = ("delivered", "completed")
+DONE = ("delivered", "to_invoice", "invoiced")
 
 
 class Week(BaseModel):
@@ -67,8 +68,8 @@ def _week_start(d: date) -> date:
     return d - timedelta(days=d.weekday())  # Monday
 
 
-def _stale_loads(db: Session, now: datetime) -> list[Attention]:
-    loads = list(db.scalars(select(Load).where(Load.status == "on_route")).unique())
+def _stale_loads(db: Session, ctx: Ctx, now: datetime) -> list[Attention]:
+    loads = list(db.scalars(visible(select(Load), ctx).where(Load.status == "on_route")).unique())
     if not loads:
         return []
     last: dict[uuid.UUID, datetime] = {}
@@ -95,7 +96,7 @@ def _stale_loads(db: Session, now: datetime) -> list[Attention]:
     return out
 
 
-def _expiring(db: Session, today: date) -> list[Attention]:
+def _expiring(db: Session, ctx: Ctx, today: date) -> list[Attention]:
     limit = today + timedelta(days=SOON_DAYS)
     checks: list[tuple[str, Any, list[tuple[str, str]], str]] = [
         ("drivers", Driver, [("cdl_expiry", "CDL"), ("medical_card_expiry", "Medical card")],
@@ -108,7 +109,10 @@ def _expiring(db: Session, today: date) -> list[Attention]:
     ]  # fmt: skip
     out = []
     for list_name, model, fields, label in checks:
-        for row in db.scalars(select(model).where(model.is_active.is_(True))):
+        rows = db.scalars(
+            select(model).where(model.company_id == ctx.company_id, model.is_active.is_(True))
+        )
+        for row in rows:
             for field, what in fields:
                 when: date | None = getattr(row, field)
                 if when is not None and when <= limit:
@@ -126,7 +130,7 @@ def _expiring(db: Session, today: date) -> list[Attention]:
 def dashboard(
     date_from: date | None = Query(None, alias="from"),
     date_to: date | None = Query(None, alias="to"),
-    user: User = Depends(ANY_ROLE),
+    ctx: Ctx = Depends(DASHBOARD_ROLES),
     db: Session = Depends(get_db),
 ) -> Dashboard:
     today = date.today()
@@ -135,25 +139,33 @@ def dashboard(
 
     # ponytail: totals computed in Python over the period's loads; fine for thousands of loads,
     # move to SQL sums if the dashboard gets slow.
+    loads = visible(select(Load), ctx)
     delivered = list(
         db.scalars(
-            select(Load).where(
+            loads.where(
                 Load.status.in_(DONE),
-                Load.delivered_at >= datetime.combine(start, time.min),
-                Load.delivered_at < datetime.combine(end + timedelta(days=1), time.min),
+                Load.delivered_at >= datetime.combine(start, time.min, UTC),
+                Load.delivered_at < datetime.combine(end + timedelta(days=1), time.min, UTC),
             )
         ).unique()
     )
     not_invoiced = list(
-        db.scalars(select(Load).where(Load.status.in_(DONE), Load.invoice_id.is_(None))).unique()
+        db.scalars(loads.where(Load.status.in_(("delivered", "to_invoice")))).unique()
     )
-    open_loads = db.scalar(select(func.count()).where(Load.status.in_(BOARD))) or 0
+    open_loads = (
+        db.scalar(
+            select(func.count()).select_from(
+                loads.where(Load.status.in_(BOARD)).order_by(None).subquery()
+            )
+        )
+        or 0
+    )
     out = Dashboard(
         period_from=start, period_to=end, open_loads=open_loads,
         delivered_count=len(delivered), delivered_not_invoiced_count=len(not_invoiced),
-        attention=_stale_loads(db, datetime.now(UTC)) + _expiring(db, today),
+        attention=_stale_loads(db, ctx, datetime.now(UTC)) + _expiring(db, ctx, today),
     )  # fmt: skip
-    if user.role not in MONEY_ROLES:
+    if ctx.role != "admin":
         return out
 
     weeks: dict[date, list[int]] = {}
@@ -176,7 +188,12 @@ def dashboard(
     out.margin_bp = rates.round_cents(Decimal(margin) * 10000 / revenue) if revenue else None
     out.delivered_not_invoiced_cents = sum(rates.customer_side(x).total for x in not_invoiced)
     out.unpaid_invoices_cents = (
-        db.scalar(select(func.sum(Invoice.total_cents)).where(Invoice.status == "open")) or 0
+        db.scalar(
+            select(func.sum(Invoice.total_cents)).where(
+                Invoice.company_id == ctx.company_id, Invoice.status == "open"
+            )
+        )
+        or 0
     )
     out.weekly = [Week(week_start=w, revenue_cents=r, margin_cents=m)
                   for w, (r, m) in sorted(weeks.items())]  # fmt: skip

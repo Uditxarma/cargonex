@@ -7,14 +7,14 @@ Two separate environments, never mixed:
 | EC2 | t3.medium | t3.small |
 | Database | RDS PostgreSQL 16 (private subnet) | Postgres container on the same EC2 (`--profile demo`) |
 | Files | private S3 bucket `cargonex-prod-files` | private S3 bucket `cargonex-demo-files` (or local disk) |
-| Who can reach it | office IPs / VPN only | public, for presentations |
+| Who can reach it | public (clients sign up and sign in from anywhere; Stripe calls the webhook) | public, for presentations |
 | `APP_ENV` | `production` | `demo` |
 
 Commands below use `prod`. For the demo, replace `prod` with `demo` and follow the notes marked **demo**.
 Set these once in your shell:
 
 ```bash
-export AWS_REGION=us-east-1
+export AWS_REGION=me-central-1         # UAE
 export ENV=prod
 export DOMAIN=tms.example.com          # the app's hostname
 export MAIL_DOMAIN=example.com         # the domain emails are sent from
@@ -24,8 +24,7 @@ export MAIL_DOMAIN=example.com         # the domain emails are sent from
 
 1. Use the default VPC or your own, with at least two private subnets (for RDS) and one public subnet (for EC2).
 2. Security group `cargonex-$ENV-web`:
-   - inbound **443** from the office IP(s) or VPN range only (**demo**: 443 and 80 from anywhere);
-   - inbound 80 from the same sources (it only redirects to HTTPS);
+   - inbound **443** from anywhere (clients and Stripe must reach it), and 80 (it only redirects to HTTPS);
    - **no port 22**. Shell access is through SSM Session Manager.
 3. IAM role `cargonex-$ENV-ec2` attached to the instance, with:
    - `AmazonSSMManagedInstanceCore` (Session Manager and Parameter Store access);
@@ -105,6 +104,25 @@ There are no access keys on the server. boto3 picks up the EC2 instance role on 
 Emails go out from `MAIL_FROM` (for example `dispatch@$MAIL_DOMAIN`), with the PDF attached and the sending user's own address as Reply-To.
 Without `SMTP_HOST`, the app logs emails instead of sending them. This is handy for the demo.
 
+## 4b. Payments (Stripe)
+
+Clients pay **AED 350 per company per month** by card through Stripe. The price is set in the
+code (`backend/app/services/billing.py`), so no product needs creating in Stripe.
+
+1. Create a Stripe account registered in the UAE (payouts in AED). Use test mode for the demo.
+2. Developers → API keys: copy the secret key (`sk_live_…`, or `sk_test_…`) into `STRIPE_SECRET_KEY`.
+3. Developers → Webhooks → Add endpoint: `https://$DOMAIN/api/v1/billing/webhook`, events
+   `checkout.session.completed`, `invoice.paid`, `invoice.payment_failed`,
+   `customer.subscription.deleted`. Copy its signing secret into `STRIPE_WEBHOOK_SECRET`.
+4. Settings → Billing → Customer portal: save it (lets clients change their card, see invoices
+   and cancel from the app's Billing page).
+
+Without these keys the app runs normally, but sign-up and the pay buttons say online payment is
+not set up; you can still create companies by hand under Platform → Companies.
+
+Local testing: `stripe listen --forward-to localhost:8000/api/v1/billing/webhook` prints a
+`whsec_…` secret to use; pay with card 4242 4242 4242 4242.
+
 ## 5. Secrets (SSM Parameter Store)
 
 One SecureString per variable under `/cargonex/$ENV/`. Use a **different `JWT_SECRET` per environment**.
@@ -128,6 +146,8 @@ put SMTP_PASSWORD '<ses smtp password>'
 put MAIL_FROM "dispatch@$MAIL_DOMAIN"
 put DOCS_ENABLED false                     # hides /api/docs
 put GOOGLE_MAPS_API_KEY ''                 # optional
+put STRIPE_SECRET_KEY 'sk_live_…'          # demo: sk_test_…  (see "Payments (Stripe)")
+put STRIPE_WEBHOOK_SECRET 'whsec_…'
 put DOMAIN $DOMAIN
 ```
 
@@ -149,7 +169,7 @@ chmod 600 .env
 sudo certbot certonly --dns-route53 -d $DOMAIN --agree-tos -m you@$MAIL_DOMAIN --non-interactive
 ```
 
-The DNS challenge works even though port 443 is closed to the internet. Certbot installs a renewal timer. Reload Nginx after a renewal:
+The DNS challenge does not need any port open. Certbot installs a renewal timer. Reload Nginx after a renewal:
 
 ```bash
 echo 'docker compose -f /home/ubuntu/cargonex/docker-compose.prod.yml exec nginx nginx -s reload' \
@@ -165,8 +185,10 @@ git clone <your repo url> ~/cargonex && cd ~/cargonex
 # write .env (step 5), then:
 export DOMAIN=$(grep ^DOMAIN= .env | cut -d= -f2)
 docker compose -f docker-compose.prod.yml up -d --build             # demo: add --profile demo
-docker compose -f docker-compose.prod.yml exec backend alembic upgrade head
-docker compose -f docker-compose.prod.yml exec backend python -m app.cli create-admin --email you@company.com --name "Your Name"
+# Tables: either load db-setup.sql with psql, or let the app create the same schema:
+docker compose -f docker-compose.prod.yml exec backend python -m app.cli init-db
+# You, the platform owner. Client companies and their admins are then created in the app.
+docker compose -f docker-compose.prod.yml exec backend python -m app.cli create-superadmin --email you@company.com --name "Your Name"
 ```
 
 **demo** only: `docker compose -f docker-compose.prod.yml exec backend python -m app.cli seed-demo`
@@ -188,8 +210,11 @@ Deployments are manual and SSH-free. Open a Session Manager shell, then:
 cd ~/cargonex && git pull
 # re-write .env (step 5) if parameters changed
 docker compose -f docker-compose.prod.yml up -d --build
-docker compose -f docker-compose.prod.yml exec backend alembic upgrade head
 ```
+
+There are no automatic migrations. If an update changes `db-setup.sql`, apply the matching
+`ALTER TABLE` statements to the database by hand before restarting (`init-db` only creates
+missing tables, it never changes existing ones).
 
 ## 9. Restoring a backup
 
@@ -215,9 +240,10 @@ to be able to restore deleted or overwritten files.
 
 ## Security checklist
 
-- [ ] 443 open to office IPs / VPN only (prod); no port 22 anywhere
+- [ ] Only 443 (and 80 for the redirect) open; no port 22 anywhere
 - [ ] `DOCS_ENABLED=false`, `APP_ENV=production`, unique 32+ character `JWT_SECRET`
 - [ ] RDS not publicly accessible, encrypted, backups kept 7+ days
 - [ ] S3 Block Public Access on, SSE-S3 on, no access keys on the server
 - [ ] SES domain verified with SPF and DKIM
-- [ ] Nginx headers present (step 7 curl) and `/api/v1/auth/login` rate-limited (5/min per IP)
+- [ ] Nginx headers present (step 7 curl); `/api/v1/auth/login` and `/api/v1/public/signup` rate-limited (5/min per IP)
+- [ ] Stripe live keys and webhook secret set; a test sign-up activates the company

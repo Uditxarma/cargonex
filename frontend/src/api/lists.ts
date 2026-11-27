@@ -27,6 +27,9 @@ export type Customer = Base &
     payment_terms_days: number
     credit_limit_cents: number | null
     notes: string | null
+    /** The dispatcher who books this customer's loads (set by the admin). */
+    dispatcher_id: string | null
+    dispatcher_name: string | null
   }
 
 export type Location = Base &
@@ -135,34 +138,3 @@ export function importCsv(list: ListName, file: File) {
   form.append('file', file)
   return api<ImportResult>(`/${list}/import`, { method: 'POST', body: form })
 }
-
-export type RecurringItem = {
-  id: string
-  driver_id: string
-  kind: 'addition' | 'deduction'
-  description: string
-  amount_cents: number
-  is_active: boolean
-}
-
-export const listRecurring = (driverId: string) =>
-  api<RecurringItem[]>(`/drivers/${driverId}/recurring-items`)
-
-export const addRecurring = (
-  driverId: string,
-  body: Omit<RecurringItem, 'id' | 'driver_id'>,
-) =>
-  api<RecurringItem>(`/drivers/${driverId}/recurring-items`, {
-    method: 'POST',
-    body,
-  })
-
-export const updateRecurring = (
-  driverId: string,
-  id: string,
-  body: Omit<RecurringItem, 'id' | 'driver_id'>,
-) =>
-  api<RecurringItem>(`/drivers/${driverId}/recurring-items/${id}`, {
-    method: 'PATCH',
-    body,
-  })

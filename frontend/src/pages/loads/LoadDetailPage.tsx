@@ -7,6 +7,7 @@ import {
   Pencil,
   Phone,
   Trash2,
+  Undo2,
 } from 'lucide-react'
 import { type DragEvent, type FormEvent, type ReactNode, useState } from 'react'
 import { Link, useNavigate, useParams, useSearchParams } from 'react-router-dom'
@@ -18,20 +19,17 @@ import {
   uploadFile,
 } from '../../api/files'
 import {
-  type Adjustment,
-  addAdjustment,
   addCheckCall,
-  deleteAdjustment,
   duplicateLoad,
   getLoad,
   listEvents,
   type Load,
   type LoadEvent,
   moveLoad,
+  reopenLoad,
 } from '../../api/loads'
-import { useMe } from '../../auth/useMe'
+import { useAccess } from '../../auth/useMe'
 import {
-  MoneyInput,
   PageHeader,
   QueryState,
   StatusBadge,
@@ -43,7 +41,7 @@ import { STATUS, type Status } from '../../lib/status'
 import { toast } from '../../lib/toast'
 import { DocumentsTab } from './DocumentsTab'
 
-type Tab = 'overview' | 'documents' | 'files' | 'history' | 'pay'
+type Tab = 'overview' | 'documents' | 'files' | 'history'
 
 export function LoadDetailPage() {
   const { id } = useParams()
@@ -57,9 +55,8 @@ export function LoadDetailPage() {
 }
 
 function Detail({ load }: { load: Load }) {
-  const role = useMe().data!.role
-  const canDispatch = role !== 'accounting'
-  const canMoney = role !== 'dispatcher'
+  const { role } = useAccess()
+  const canDispatch = role !== 'accounts'
   const navigate = useNavigate()
   const queryClient = useQueryClient()
   const [params, setParams] = useSearchParams()
@@ -83,6 +80,35 @@ function Detail({ load }: { load: Load }) {
       queryClient.invalidateQueries({ queryKey: ['load', load.id] })
     },
   })
+  const reopen = useMutation({
+    mutationFn: (reason: string) => reopenLoad(load.id, load.version, reason),
+    onSuccess: () => {
+      refresh()
+      queryClient.invalidateQueries({ queryKey: ['accounts'] })
+      queryClient.invalidateQueries({ queryKey: ['load', load.id] })
+      toast(
+        `Load #${load.load_number} reopened and sent back to its dispatcher.`,
+      )
+      if (role === 'accounts') navigate('/accounts')
+    },
+    onError: (e) => toast(e.message, 'error'),
+  })
+  const askReopen = () => {
+    const reason = prompt(
+      load.status === 'invoiced'
+        ? `Reopen load #${load.load_number}? Invoice #${load.invoice_number} will be voided (its other loads go back to Waiting to invoice). Reason for the dispatcher:`
+        : `Reopen load #${load.load_number} and send it back to the dispatcher? Reason:`,
+    )
+    if (reason?.trim()) reopen.mutate(reason.trim())
+  }
+  const confirmMove = (s: Status) =>
+    s === 'deleted'
+      ? confirm('Delete this load? You can restore it later.')
+      : s === 'to_invoice'
+        ? confirm(
+            'Send this load to Accounts for invoicing? It leaves your screens and cannot be changed unless Accounts or an admin reopens it.',
+          )
+        : true
   const duplicate = useMutation({
     mutationFn: () => duplicateLoad(load.id),
     onSuccess: (copy) => {
@@ -100,8 +126,6 @@ function Detail({ load }: { load: Load }) {
     { value: 'files', label: 'Files' },
     { value: 'history', label: 'History & check calls' },
   ]
-  if (canMoney && load.assignment_type === 'driver')
-    tabs.push({ value: 'pay', label: 'Driver pay adjustments' })
 
   return (
     <div>
@@ -113,6 +137,8 @@ function Detail({ load }: { load: Load }) {
             {load.invoice_number && (
               <span className="rounded bg-slate-100 px-2 py-0.5 text-xs font-medium text-slate-600">
                 Invoice {load.invoice_number} · {load.invoice_status}
+                {load.invoice_status === 'open' &&
+                  (load.invoice_sent_at ? ' · sent' : ' · not sent')}
               </span>
             )}
           </span>
@@ -135,17 +161,24 @@ function Detail({ load }: { load: Load }) {
                   s === 'deleted' || s === 'refused' ? 'btn btn-danger' : 'btn'
                 }
                 disabled={move.isPending}
-                onClick={() =>
-                  (s !== 'deleted' ||
-                    confirm('Delete this load? You can restore it later.')) &&
-                  move.mutate(s)
-                }
+                onClick={() => confirmMove(s) && move.mutate(s)}
               >
                 {load.status === 'refused' || load.status === 'deleted'
                   ? `Restore to ${STATUS[s].label}`
-                  : `→ ${STATUS[s].label}`}
+                  : s === 'to_invoice'
+                    ? 'Send to Accounts (To Invoice)'
+                    : `→ ${STATUS[s].label}`}
               </button>
             ))}
+            {load.can_reopen && (
+              <button
+                className="btn"
+                onClick={askReopen}
+                disabled={reopen.isPending}
+              >
+                <Undo2 size={15} /> Reopen to dispatcher
+              </button>
+            )}
             {canDispatch && (
               <>
                 <button
@@ -188,13 +221,6 @@ function Detail({ load }: { load: Load }) {
         <FilesTab load={load} />
       ) : tab === 'history' ? (
         <HistoryTab load={load} canAdd={canDispatch} />
-      ) : tab === 'pay' && canMoney ? (
-        <PayTab
-          load={load}
-          onChange={() =>
-            queryClient.invalidateQueries({ queryKey: ['load', load.id] })
-          }
-        />
       ) : (
         <Overview load={load} />
       )}
@@ -390,7 +416,7 @@ const CATEGORIES: [FileCategory, string][] = [
 
 function FilesTab({ load }: { load: Load }) {
   const queryClient = useQueryClient()
-  const role = useMe().data!.role
+  const { role } = useAccess()
   const key = ['files', 'load', load.id]
   const files = useQuery({
     queryKey: key,
@@ -498,7 +524,7 @@ function FilesTab({ load }: { load: Load }) {
                   {(f.size_bytes / 1024).toFixed(0)} KB ·{' '}
                   {fmtDateTime(f.created_at)}
                 </span>
-                {role !== 'accounting' && (
+                {role !== 'accounts' && (
                   <button
                     className="text-slate-400 hover:text-red-700"
                     aria-label={`Delete ${f.original_name}`}
@@ -659,119 +685,6 @@ function HistoryTab({ load, canAdd }: { load: Load; canAdd: boolean }) {
             {add.isPending ? 'Saving…' : 'Add check call'}
           </button>
         </form>
-      )}
-    </div>
-  )
-}
-
-// ---- Driver pay adjustments ----------------------------------------------------------------------
-
-const KIND_LABEL: Record<Adjustment['kind'], string> = {
-  addition: 'Addition',
-  deduction: 'Deduction',
-  reimbursement: 'Reimbursement',
-}
-
-function PayTab({ load, onChange }: { load: Load; onChange: () => void }) {
-  const [kind, setKind] = useState<Adjustment['kind']>('deduction')
-  const [description, setDescription] = useState('')
-  const [amount, setAmount] = useState<number | null>(null)
-  const settled = !!load.driver_settlement_id
-  const add = useMutation({
-    mutationFn: () =>
-      addAdjustment(load.id, { kind, description, amount_cents: amount ?? 0 }),
-    onSuccess: () => {
-      setDescription('')
-      setAmount(null)
-      onChange()
-    },
-    onError: (e) => toast(e.message, 'error'),
-  })
-  const remove = useMutation({
-    mutationFn: (id: string) => deleteAdjustment(load.id, id),
-    onSuccess: onChange,
-    onError: (e) => toast(e.message, 'error'),
-  })
-  const sign = (k: Adjustment['kind']) => (k === 'deduction' ? -1 : 1)
-  const net =
-    load.money.driver_pay_cents +
-    load.pay_adjustments.reduce((s, a) => s + sign(a.kind) * a.amount_cents, 0)
-
-  return (
-    <div className="max-w-2xl space-y-4">
-      {settled && (
-        <p className="alert-error">
-          This load is in a driver settlement. Reverse it to change adjustments.
-        </p>
-      )}
-      <div className="rounded-lg border border-slate-200">
-        <div className="flex justify-between border-b border-slate-100 px-3 py-2 text-sm">
-          <span>Standard pay</span>
-          <span className="tabular-nums">
-            {money(load.money.driver_pay_cents)}
-          </span>
-        </div>
-        {load.pay_adjustments.map((a) => (
-          <div
-            key={a.id}
-            className="flex items-center justify-between border-b border-slate-100 px-3 py-2 text-sm"
-          >
-            <span>
-              {a.description}{' '}
-              <span className="text-xs text-slate-500">
-                ({KIND_LABEL[a.kind]})
-              </span>
-            </span>
-            <span className="flex items-center gap-3 tabular-nums">
-              {sign(a.kind) < 0 ? '−' : '+'}
-              {money(a.amount_cents)}
-              {!settled && (
-                <button
-                  className="text-slate-400 hover:text-red-700"
-                  aria-label="Remove"
-                  onClick={() => remove.mutate(a.id)}
-                >
-                  <Trash2 size={14} />
-                </button>
-              )}
-            </span>
-          </div>
-        ))}
-        <div className="flex justify-between px-3 py-2 text-sm font-semibold">
-          <span>Net for this load</span>
-          <span className="tabular-nums">{money(net)}</span>
-        </div>
-      </div>
-      {!settled && (
-        <div className="grid grid-cols-[9rem_1fr_8rem_auto] items-end gap-2">
-          <select
-            aria-label="Kind"
-            className="input"
-            value={kind}
-            onChange={(e) => setKind(e.target.value as Adjustment['kind'])}
-          >
-            {Object.entries(KIND_LABEL).map(([v, l]) => (
-              <option key={v} value={v}>
-                {l}
-              </option>
-            ))}
-          </select>
-          <input
-            aria-label="Description"
-            className="input"
-            placeholder="e.g. Fuel advance, Tolls, Unloading"
-            value={description}
-            onChange={(e) => setDescription(e.target.value)}
-          />
-          <MoneyInput ariaLabel="Amount" value={amount} onChange={setAmount} />
-          <button
-            className="btn"
-            disabled={!description || !amount || add.isPending}
-            onClick={() => add.mutate()}
-          >
-            Add
-          </button>
-        </div>
       )}
     </div>
   )

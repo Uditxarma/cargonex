@@ -3,6 +3,7 @@ import { ArrowDown, ArrowUp, Download, X } from 'lucide-react'
 import { type ReactNode, useState } from 'react'
 import { Link, useSearchParams } from 'react-router-dom'
 import { type LoadFilters, listLoads, loadsCsvUrl } from '../../api/loads'
+import { useAccess } from '../../auth/useMe'
 import { EntityPicker } from '../../components/EntityPicker'
 import {
   PageHeader,
@@ -13,7 +14,12 @@ import {
 } from '../../components/ui'
 import { fmtShort } from '../../lib/dates'
 import { money } from '../../lib/money'
-import { ALL_STATUSES, STATUS, type Status } from '../../lib/status'
+import {
+  ALL_STATUSES,
+  STATUS,
+  type Status,
+  WITH_ACCOUNTS,
+} from '../../lib/status'
 
 const PAGE_SIZE = 50
 
@@ -58,6 +64,7 @@ function useFilters() {
 
 export function SearchPage() {
   const { filters, set, clear, active } = useFilters()
+  const isDispatcher = useAccess().role === 'dispatcher'
   const [text, setText] = useState(filters.q ?? '')
   const query = useQuery({
     queryKey: ['loads', 'search', filters],
@@ -91,8 +98,12 @@ export function SearchPage() {
   return (
     <div>
       <PageHeader
-        title="Loads search"
-        subtitle="Every load, any status. Click a row to open it."
+        title="Load summary"
+        subtitle={
+          isDispatcher
+            ? 'Your loads, any status, until you send them to Accounts. Click a row to open it.'
+            : 'Every load, any status. Click a row to open it.'
+        }
         actions={
           <a className="btn" href={loadsCsvUrl(filters)} download>
             <Download size={15} /> Export CSV
@@ -153,18 +164,20 @@ export function SearchPage() {
               onChange={(e) => set({ to: e.target.value })}
             />
           </Labeled>
-          <Labeled label="Invoice">
-            <select
-              className="input w-auto"
-              value={filters.invoice_status ?? ''}
-              onChange={(e) => set({ invoice_status: e.target.value })}
-            >
-              <option value="">Any</option>
-              <option value="none">Not invoiced</option>
-              <option value="open">Invoiced, unpaid</option>
-              <option value="paid">Paid</option>
-            </select>
-          </Labeled>
+          {!isDispatcher && (
+            <Labeled label="Invoice">
+              <select
+                className="input w-auto"
+                value={filters.invoice_status ?? ''}
+                onChange={(e) => set({ invoice_status: e.target.value })}
+              >
+                <option value="">Any</option>
+                <option value="none">Not invoiced</option>
+                <option value="open">Invoiced, unpaid</option>
+                <option value="paid">Paid</option>
+              </select>
+            </Labeled>
+          )}
         </div>
         <div className="grid gap-3 md:grid-cols-3">
           <Labeled label="Customer">
@@ -203,7 +216,9 @@ export function SearchPage() {
           <span className="mr-1 text-xs font-medium text-slate-500 uppercase">
             Status
           </span>
-          {ALL_STATUSES.map((s) => {
+          {ALL_STATUSES.filter(
+            (s) => !isDispatcher || !WITH_ACCOUNTS.includes(s),
+          ).map((s) => {
             const on = statuses.includes(s)
             return (
               <button

@@ -157,7 +157,7 @@ export function Field({
 }
 
 /**
- * Dollar input that reports cents. Keeps its own text while typing, so "12." does not
+ * Money input (AED) that reports fils. Keeps its own text while typing, so "12." does not
  * jump to "12.00"; it re-syncs when the value changes from outside.
  */
 export function MoneyInput({
@@ -167,7 +167,7 @@ export function MoneyInput({
   placeholder = '0.00',
   disabled,
   ariaLabel,
-  prefix = '$',
+  prefix = 'AED',
 }: {
   value: number | null
   onChange: (cents: number | null) => void
@@ -195,7 +195,7 @@ export function MoneyInput({
         id={id}
         aria-label={ariaLabel}
         inputMode="decimal"
-        className={`input text-right tabular-nums ${prefix ? 'pl-6' : ''}`}
+        className={`input text-right tabular-nums ${prefix ? (prefix.length > 1 ? 'pl-11' : 'pl-6') : ''}`}
         placeholder={placeholder}
         value={text}
         disabled={disabled}

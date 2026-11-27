@@ -1,22 +1,23 @@
 import {
   Building2,
   Caravan,
+  CreditCard,
   Contact,
   Container,
-  HandCoins,
+  Factory,
   LayoutDashboard,
+  ListChecks,
   type LucideIcon,
   MapPin,
   Receipt,
-  Search,
   Settings,
   Truck,
-  Wallet,
+  Users,
   Waypoints,
 } from 'lucide-react'
 import type { Role } from '../api/auth'
 
-/** `roles` missing = every role. */
+/** `roles` missing = every company role. */
 export type NavItem = {
   label: string
   to: string
@@ -25,48 +26,94 @@ export type NavItem = {
 }
 export type NavGroup = { section?: string; items: NavItem[] }
 
-const MONEY: Role[] = ['admin', 'accounting']
+const DISPATCH: Role[] = ['admin', 'dispatcher']
+const PLATFORM: Role[] = ['super_admin']
 
 export const NAV: NavGroup[] = [
   {
+    section: 'Platform',
     items: [
-      { label: 'Dashboard', to: '/dashboard', icon: LayoutDashboard },
-      { label: 'Dispatch Board', to: '/board', icon: Waypoints },
-      { label: 'Loads Search', to: '/loads', icon: Search },
+      {
+        label: 'Companies',
+        to: '/platform/companies',
+        icon: Factory,
+        roles: PLATFORM,
+      },
+      {
+        label: 'All Users',
+        to: '/platform/users',
+        icon: Users,
+        roles: PLATFORM,
+      },
     ],
   },
   {
-    section: 'Accounting',
     items: [
       {
-        label: 'Receivables',
-        to: '/accounting/receivables',
+        label: 'Dashboard',
+        to: '/dashboard',
+        icon: LayoutDashboard,
+        roles: DISPATCH,
+      },
+      {
+        label: 'Dispatch Board',
+        to: '/board',
+        icon: Waypoints,
+        roles: DISPATCH,
+      },
+      {
+        label: 'Load Summary',
+        to: '/loads',
+        icon: ListChecks,
+        roles: DISPATCH,
+      },
+    ],
+  },
+  {
+    section: 'Accounts',
+    items: [
+      {
+        label: 'Accounts Portal',
+        to: '/accounts',
         icon: Receipt,
-        roles: MONEY,
-      },
-      {
-        label: 'Driver Pay',
-        to: '/accounting/driver-pay',
-        icon: Wallet,
-        roles: MONEY,
-      },
-      {
-        label: 'Carrier Pay',
-        to: '/accounting/carrier-pay',
-        icon: HandCoins,
-        roles: MONEY,
+        roles: ['admin', 'accounts'],
       },
     ],
   },
   {
     section: 'Lists',
     items: [
-      { label: 'Customers', to: '/lists/customers', icon: Building2 },
-      { label: 'Locations', to: '/lists/locations', icon: MapPin },
-      { label: 'Drivers', to: '/lists/drivers', icon: Contact },
-      { label: 'Trucks', to: '/lists/trucks', icon: Truck },
-      { label: 'Trailers', to: '/lists/trailers', icon: Caravan },
-      { label: 'Carriers', to: '/lists/carriers', icon: Container },
+      {
+        label: 'Customers',
+        to: '/lists/customers',
+        icon: Building2,
+        roles: DISPATCH,
+      },
+      {
+        label: 'Locations',
+        to: '/lists/locations',
+        icon: MapPin,
+        roles: DISPATCH,
+      },
+      {
+        label: 'Drivers',
+        to: '/lists/drivers',
+        icon: Contact,
+        roles: DISPATCH,
+      },
+      { label: 'Trucks', to: '/lists/trucks', icon: Truck, roles: DISPATCH },
+      {
+        label: 'Trailers',
+        to: '/lists/trailers',
+        icon: Caravan,
+        roles: DISPATCH,
+      },
+      {
+        label: 'Carriers',
+        to: '/lists/carriers',
+        icon: Container,
+        roles: DISPATCH,
+      },
     ],
   },
   {
@@ -77,17 +124,37 @@ export const NAV: NavGroup[] = [
         icon: Settings,
         roles: ['admin'],
       },
+      { label: 'Billing', to: '/billing', icon: CreditCard, roles: ['admin'] },
     ],
   },
 ]
 
-export const canSee = (item: NavItem, role: Role) =>
-  !item.roles || item.roles.includes(role)
+export const canSee = (item: NavItem, role: Role, isSuper = false) =>
+  !item.roles ||
+  item.roles.includes(role) ||
+  (isSuper && item.roles.includes('super_admin'))
 
-/** The sidebar for one role: hidden items dropped, empty sections dropped. */
-export function navFor(role: Role): NavGroup[] {
+/**
+ * The sidebar for one role: hidden items dropped, empty sections dropped. A super admin
+ * with a company open has role 'admin' plus isSuper, so they keep the Platform section.
+ */
+export function navFor(
+  role: Role,
+  isSuper = false,
+  unpaid = false,
+): NavGroup[] {
   return NAV.map((g) => ({
     ...g,
-    items: g.items.filter((i) => canSee(i, role)),
+    items: g.items.filter(
+      (i) => canSee(i, role, isSuper) && (!unpaid || i.to === '/billing'),
+    ),
   })).filter((g) => g.items.length > 0)
+}
+
+/** Where each role lands after signing in. */
+export const HOME: Record<Role, string> = {
+  super_admin: '/platform/companies',
+  admin: '/dashboard',
+  dispatcher: '/dashboard',
+  accounts: '/accounts',
 }

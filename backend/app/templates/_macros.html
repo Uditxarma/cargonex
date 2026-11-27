@@ -9,7 +9,7 @@
       <td>
         <strong>{{ s.location.name }}</strong><br>
         {% if s.location.address1 %}{{ s.location.address1 }}{% if s.location.address2 %}, {{ s.location.address2 }}{% endif %}<br>{% endif %}
-        {{ s.location.city or "" }}{% if s.location.state %}, {{ s.location.state }}{% endif %} {{ s.location.postal_code or "" }}
+        {{ s.location | place }}
         {% if s.location.contact_name or s.location.phone %}<br><span class="muted">{{ s.location.contact_name or "" }} {{ s.location.phone or "" }}</span>{% endif %}
         {% if s.location.hours %}<br><span class="muted">Hours: {{ s.location.hours }}{% if s.location.appointment_required %} · appointment required{% endif %}</span>{% endif %}
         {% if with_location_notes and s.location.notes %}<div class="note" style="margin-top:3px">{{ s.location.notes }}</div>{% endif %}

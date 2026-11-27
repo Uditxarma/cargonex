@@ -35,7 +35,9 @@ class _Address(BaseModel):
     city: Opt = None
     state: Opt = None
     postal_code: Opt = None
-    country: Annotated[str, StringConstraints(strip_whitespace=True, to_upper=True)] = "US"
+    country: Annotated[
+        str, StringConstraints(strip_whitespace=True, to_upper=True, min_length=2, max_length=2)
+    ] = "AE"
 
 
 class _Out(BaseModel):
@@ -47,6 +49,8 @@ class _Out(BaseModel):
 
 class CustomerIn(_In, _Address):
     name: Req
+    # The dispatcher who books this customer's loads; only the admin sets it.
+    dispatcher_id: Annotated[uuid.UUID | None, BeforeValidator(_blank_to_none)] = None
     contact_name: Opt = None
     phone: Opt = None
     email: Opt = None
@@ -114,7 +118,7 @@ class CarrierIn(_In, _Address):
 
 
 class CustomerOut(CustomerIn, _Out):
-    pass
+    dispatcher_name: str | None = None
 
 
 class LocationOut(LocationIn, _Out):
@@ -135,19 +139,6 @@ class TrailerOut(TrailerIn, _Out):
 
 class CarrierOut(CarrierIn, _Out):
     pass
-
-
-class RecurringItemIn(BaseModel):
-    kind: Literal["addition", "deduction"]
-    description: Req
-    amount_cents: Annotated[int, Field(gt=0, le=2_000_000_000)]
-    is_active: bool = True
-
-
-class RecurringItemOut(RecurringItemIn):
-    model_config = ConfigDict(from_attributes=True)
-    id: uuid.UUID
-    driver_id: uuid.UUID
 
 
 class ImportResult(BaseModel):

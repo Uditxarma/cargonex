@@ -1,4 +1,4 @@
-"""Loads and everything hanging off one: stops, charges, pay adjustments, events, files."""
+"""Loads and everything hanging off one: stops, charges, events, files."""
 
 import uuid
 from datetime import date, datetime, time
@@ -8,42 +8,47 @@ from sqlalchemy import (
     Boolean,
     CheckConstraint,
     Date,
-    DateTime,
     ForeignKey,
     Integer,
     Numeric,
     String,
     Text,
     Time,
+    UniqueConstraint,
 )
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
-from app.db import Base, TimestampMixin
+from app.db import Base, CompanyMixin, TimestampMixin, UTCDateTime
 from app.models.lists import Carrier, Customer, Driver, Location, Trailer, Truck
 from app.models.user import User
 
+# to_invoice: the dispatcher handed the load to Accounts. invoiced: Accounts billed it.
 STATUSES = (
     "pending", "open", "covered", "dispatched", "loading", "on_route", "unloading",
-    "in_yard", "delivered", "completed", "refused", "deleted",
+    "in_yard", "delivered", "to_invoice", "invoiced", "refused", "deleted",
 )  # fmt: skip
 
 
-class Load(TimestampMixin, Base):
+class Load(CompanyMixin, TimestampMixin, Base):
     __tablename__ = "loads"
     __table_args__ = (
+        UniqueConstraint("company_id", "load_number", name="loads_number_unique"),
         CheckConstraint(f"status IN {STATUSES}", name="loads_status_valid"),
         CheckConstraint(
             "assignment_type IN ('none', 'driver', 'carrier')", name="loads_assignment_valid"
         ),
     )
 
-    load_number: Mapped[int | None] = mapped_column(Integer, unique=True)  # null while pending
+    load_number: Mapped[int | None] = mapped_column(Integer)  # null while pending
     status: Mapped[str] = mapped_column(String(20), index=True)
     previous_status: Mapped[str | None] = mapped_column(String(20))  # restore from refused/deleted
     version: Mapped[int] = mapped_column(Integer, default=1)
 
     customer_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("customers.id"), index=True)
-    dispatcher_id: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("users.id"))
+    # The dispatcher who created the load; only they (and admins) see it.
+    dispatcher_id: Mapped[uuid.UUID | None] = mapped_column(
+        ForeignKey("users.id", ondelete="SET NULL"), index=True
+    )
     customer_ref: Mapped[str | None] = mapped_column(String(100))
     equipment_type: Mapped[str | None] = mapped_column(String(50))
     freight_terms: Mapped[str] = mapped_column(String(20), default="prepaid")
@@ -79,11 +84,8 @@ class Load(TimestampMixin, Base):
     internal_notes: Mapped[str | None] = mapped_column(Text)  # staff only
 
     invoice_id: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("invoices.id"), index=True)
-    driver_settlement_id: Mapped[uuid.UUID | None] = mapped_column(
-        ForeignKey("driver_settlements.id"), index=True
-    )
-    delivered_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
-    completed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    delivered_at: Mapped[datetime | None] = mapped_column(UTCDateTime)
+    sent_to_accounts_at: Mapped[datetime | None] = mapped_column(UTCDateTime)
 
     customer: Mapped[Customer] = relationship(lazy="joined")
     dispatcher: Mapped[User | None] = relationship(lazy="joined")
@@ -95,9 +97,6 @@ class Load(TimestampMixin, Base):
         order_by="Stop.sequence", cascade="all, delete-orphan", lazy="selectin"
     )
     charges: Mapped[list["LoadCharge"]] = relationship(
-        cascade="all, delete-orphan", lazy="selectin"
-    )
-    pay_adjustments: Mapped[list["DriverPayAdjustment"]] = relationship(
         cascade="all, delete-orphan", lazy="selectin"
     )
 
@@ -142,22 +141,6 @@ class LoadCharge(TimestampMixin, Base):
     amount_cents: Mapped[int] = mapped_column(Integer)
 
 
-class DriverPayAdjustment(TimestampMixin, Base):
-    __tablename__ = "driver_pay_adjustments"
-    __table_args__ = (
-        CheckConstraint(
-            "kind IN ('addition', 'deduction', 'reimbursement')", name="adjustments_kind_valid"
-        ),
-    )
-
-    load_id: Mapped[uuid.UUID] = mapped_column(
-        ForeignKey("loads.id", ondelete="CASCADE"), index=True
-    )
-    kind: Mapped[str] = mapped_column(String(20))
-    description: Mapped[str] = mapped_column(String(255))
-    amount_cents: Mapped[int] = mapped_column(Integer)  # always positive; kind gives the sign
-
-
 class LoadEvent(TimestampMixin, Base):
     """The load's history: status changes, check calls, emails, documents, notes."""
 
@@ -178,7 +161,7 @@ class LoadEvent(TimestampMixin, Base):
     user: Mapped[User | None] = relationship(lazy="joined")
 
 
-class File(TimestampMixin, Base):
+class File(CompanyMixin, TimestampMixin, Base):
     __tablename__ = "files"
 
     entity_type: Mapped[str] = mapped_column(String(50))

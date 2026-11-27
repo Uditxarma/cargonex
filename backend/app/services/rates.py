@@ -1,4 +1,5 @@
-"""All money maths. Integers are cents; percentages are basis points (1800 = 18.00%).
+"""All money maths. Amounts are integers in fils (1/100 AED, called "cents" in the code);
+percentages are basis points (1800 = 18.00%).
 
 Routers never compute money themselves: they call these functions.
 """
@@ -66,33 +67,23 @@ def driver_standard_pay(
 
 
 def pay_basis(pay_type: str, pay_rate: int, miles: int, hours: Decimal | None) -> str:
-    """Human text for documents, e.g. '$0.65/mi × 812 mi'."""
+    """Human text for documents, e.g. 'AED 2.40/mi × 812 mi'."""
     if pay_type == "per_mile":
-        return f"{dollars(pay_rate)}/mi × {miles:,} mi"
+        return f"{money_text(pay_rate)}/mi × {miles:,} mi"
     if pay_type == "percent":
         return f"{Decimal(pay_rate) / 100:.2f}% of line haul + FSC + P/D"
     if pay_type == "hourly":
-        return f"{dollars(pay_rate)}/hr × {hours or 0} hr"
+        return f"{money_text(pay_rate)}/hr × {hours or 0} hr"
     return "Flat per load"
 
 
-def settlement_total(
-    standard: list[int],
-    additions: list[int],
-    deductions: list[int],
-    reimbursements: list[int],
-    recurring_additions: list[int] = [],  # noqa: B006 - never mutated
-    recurring_deductions: list[int] = [],  # noqa: B006
-) -> int:
-    return (
-        sum(standard) + sum(additions) - sum(deductions) + sum(reimbursements)
-        + sum(recurring_additions) - sum(recurring_deductions)
-    )  # fmt: skip
+CURRENCY = "AED"
 
 
-def dollars(cents: int) -> str:
+def money_text(cents: int) -> str:
+    """123456 -> 'AED 1,234.56'."""
     sign = "-" if cents < 0 else ""
-    return f"{sign}${abs(cents) / 100:,.2f}"
+    return f"{sign}{CURRENCY} {abs(cents) / 100:,.2f}"
 
 
 # ---- Load-level helpers -------------------------------------------------------------------

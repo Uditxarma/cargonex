@@ -6,7 +6,7 @@ import { ApiError } from '../../api/client'
 import { type DocType, documentUrl, emailDocument } from '../../api/documents'
 import { getItem, type ListName } from '../../api/lists'
 import type { Load } from '../../api/loads'
-import { useMe } from '../../auth/useMe'
+import { useAccess } from '../../auth/useMe'
 import { Drawer } from '../../components/Drawer'
 import { toast } from '../../lib/toast'
 
@@ -44,7 +44,7 @@ function documentsFor(load: Load): DocInfo[] {
     {
       type: 'bol',
       title: 'Bill of lading',
-      about: 'For the shipper and driver. No dollar amounts.',
+      about: 'For the shipper and driver. No money amounts.',
       emailRoles: dispatch,
       recipient: null,
     },
@@ -55,8 +55,8 @@ function documentsFor(load: Load): DocInfo[] {
         : 'Invoice (draft preview)',
       about: load.invoice_number
         ? 'For the customer. Customer charges only.'
-        : 'Draft until the load is invoiced in Receivables.',
-      emailRoles: ['admin', 'dispatcher', 'accounting'],
+        : 'Draft until Accounts invoices the load.',
+      emailRoles: ['admin', 'accounts'], // dispatch sends it to Accounts instead
       recipient: { list: 'customers', id: load.customer.id },
     },
   )
@@ -64,7 +64,7 @@ function documentsFor(load: Load): DocInfo[] {
 }
 
 export function DocumentsTab({ load }: { load: Load }) {
-  const role = useMe().data!.role
+  const { role } = useAccess()
   const [emailing, setEmailing] = useState<DocInfo | null>(null)
   const filename = (d: DocInfo) =>
     `${d.type}-${load.load_number ?? 'pending'}.pdf`

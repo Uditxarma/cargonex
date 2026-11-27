@@ -1,35 +1,35 @@
-"""Load and invoice numbers. Row lock on company_settings, so numbers never repeat or skip."""
+"""Load and invoice numbers, per company. The company row is locked (Postgres) until the caller
+commits, so numbers never repeat or skip."""
+
+import uuid
 
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from app.models.settings import CompanySettings
+from app.models.company import Company
 
 
-def get_settings(db: Session, *, for_update: bool = False) -> CompanySettings:
-    query = select(CompanySettings).limit(1)
-    if for_update:
-        query = query.with_for_update()
-    row = db.scalar(query)
-    if row is None:
-        row = CompanySettings()
-        db.add(row)
-        db.flush()
-        if for_update:  # lock the row we just created, too
-            db.scalar(select(CompanySettings).with_for_update())
-    return row
+def _locked(db: Session, company_id: uuid.UUID) -> Company:
+    # populate_existing: the request already loaded this row; re-read it under the lock.
+    company = db.scalar(
+        select(Company)
+        .where(Company.id == company_id)
+        .with_for_update()
+        .execution_options(populate_existing=True)
+    )
+    assert company is not None
+    return company
 
 
-def next_load_number(db: Session) -> int:
-    """Take the next load number. The lock holds until the caller commits."""
-    s = get_settings(db, for_update=True)
-    number = s.next_load_number
-    s.next_load_number = number + 1
+def next_load_number(db: Session, company_id: uuid.UUID) -> int:
+    company = _locked(db, company_id)
+    number = company.next_load_number
+    company.next_load_number = number + 1
     return number
 
 
-def next_invoice_number(db: Session) -> int:
-    s = get_settings(db, for_update=True)
-    number = s.next_invoice_number
-    s.next_invoice_number = number + 1
+def next_invoice_number(db: Session, company_id: uuid.UUID) -> int:
+    company = _locked(db, company_id)
+    number = company.next_invoice_number
+    company.next_invoice_number = number + 1
     return number

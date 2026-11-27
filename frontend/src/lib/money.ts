@@ -1,20 +1,23 @@
-// All money on the frontend. Cents are integers; percentages are basis points (1800 = 18%).
+// All money on the frontend, in UAE dirhams. Amounts are integers in fils (1/100 AED, named
+// "cents" in the code); percentages are basis points (1800 = 18%).
 // Mirrors backend/app/services/rates.py so the form shows the same totals the server saves.
 
-const CURRENCY = 'USD' // ponytail: company_settings.currency is USD-only in the MVP
+export const CURRENCY = 'AED'
 
 const fmt = new Intl.NumberFormat('en-US', {
-  style: 'currency',
-  currency: CURRENCY,
+  minimumFractionDigits: 2,
+  maximumFractionDigits: 2,
 })
 
-/** 123456 -> "$1,234.56"; null -> "—" */
+/** 123456 -> "AED 1,234.56"; -5 -> "-AED 0.05"; null -> "—" (same text as the PDFs) */
 export const money = (cents: number | null | undefined) =>
-  cents == null ? '—' : fmt.format(cents / 100)
+  cents == null
+    ? '—'
+    : `${cents < 0 ? '-' : ''}${CURRENCY} ${fmt.format(Math.abs(cents) / 100)}`
 
-/** "1,234.5" -> 123450. Blank or junk -> null. Rounds half up to the cent. */
+/** "1,234.5" -> 123450. Blank or junk -> null. Rounds half up to the fils. */
 export function toCents(input: string): number | null {
-  const clean = input.replace(/[$,\s]/g, '')
+  const clean = input.replace(/AED|[$,\s]/gi, '')
   if (clean === '' || !/^-?\d*\.?\d*$/.test(clean) || clean === '.') return null
   const [whole, frac = ''] = clean.replace('-', '').split('.')
   const cents =
@@ -112,7 +115,7 @@ export const PAY_TYPE_LABEL: Record<PayType, string> = {
   flat: 'Flat per load',
 }
 
-/** Driver pay rate for display: "$0.65/mi", "80%", "$25.00/hr", "$450.00/load" */
+/** Driver pay rate for display: "AED 2.40/mi", "80%", "AED 25.00/hr", "AED 450.00/load" */
 export function payRateLabel(type: PayType, rate: number) {
   if (type === 'percent') return `${rate / 100}%`
   const unit = { per_mile: '/mi', hourly: '/hr', flat: '/load' }[type]

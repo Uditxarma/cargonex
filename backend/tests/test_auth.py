@@ -1,12 +1,14 @@
+from datetime import date, timedelta
+
 import pytest
 from fastapi.testclient import TestClient
 from sqlalchemy import select
 
-from app.cli import create_admin
+from app.cli import create_superadmin
 from app.db import SessionLocal
 from app.models.user import AuditLog, User
 from app.security import REFRESH_COOKIE
-from tests.conftest import PASSWORD, login, make_user
+from tests.conftest import PASSWORD, login, make_company, make_user
 
 LOGIN = "/api/v1/auth/login"
 
@@ -29,12 +31,34 @@ def test_unknown_email_gets_the_same_message_as_a_wrong_password(client: TestCli
     assert wrong.json() == unknown.json() == {"detail": "Invalid email or password."}
 
 
-def test_login_is_case_insensitive_and_audited(client: TestClient) -> None:
+def test_login_is_case_insensitive_audited_and_returns_the_company(client: TestClient) -> None:
     make_user("d@x.com")
     login(client, "  D@X.com ")
-    assert client.get("/api/v1/auth/me").json()["email"] == "d@x.com"
+    me = client.get("/api/v1/auth/me").json()
+    assert me["email"] == "d@x.com" and me["company"]["name"] == "Test Co"
     with SessionLocal() as db:
-        assert db.scalar(select(AuditLog.action).where(AuditLog.action == "login_success"))
+        log = db.scalars(select(AuditLog).where(AuditLog.action == "login_success")).one()
+        assert log.company_id is not None
+
+
+def test_suspended_or_unpaid_company_cannot_work(client: TestClient) -> None:
+    make_user("s@x.com", company=make_company("Suspended", is_active=False))
+    yesterday = date.today() - timedelta(days=1)
+    expired = make_company("Expired", subscription_ends_on=yesterday)
+    make_user("e@x.com", company=expired)
+    make_user("boss@x.com", "admin", company=expired)
+    r = client.post(LOGIN, json={"email": "s@x.com", "password": PASSWORD})
+    assert r.status_code == 403 and "suspended" in r.json()["detail"]
+    r = client.post(LOGIN, json={"email": "e@x.com", "password": PASSWORD})
+    assert r.status_code == 403 and "Ask your admin to renew" in r.json()["detail"]
+    # The admin signs in, but only to pay: everything else is closed.
+    login(client, "boss@x.com")
+    assert client.get("/api/v1/auth/me").json()["company"]["access"] == "unpaid"
+    r = client.get("/api/v1/loads")
+    assert r.status_code == 403 and "Billing page" in r.json()["detail"]
+    # A wrong password still gets the generic answer, so it reveals nothing.
+    r = client.post(LOGIN, json={"email": "e@x.com", "password": "wrong-password!"})
+    assert r.status_code == 401
 
 
 def test_missing_csrf_header_is_rejected(client: TestClient) -> None:
@@ -91,6 +115,7 @@ def test_must_change_password_user_is_blocked_until_they_change_it(client: TestC
 def test_unauthenticated_requests_get_401(client: TestClient) -> None:
     assert client.get("/api/v1/auth/me").status_code == 401
     assert client.get("/api/v1/users").status_code == 401
+    assert client.get("/api/v1/platform/companies").status_code == 401
 
 
 def test_validation_errors_use_the_one_error_shape(client: TestClient) -> None:
@@ -99,16 +124,19 @@ def test_validation_errors_use_the_one_error_shape(client: TestClient) -> None:
     assert r.json()["field_errors"] == {"password": "Field required"}
 
 
-def test_create_admin_cli(monkeypatch: pytest.MonkeyPatch, client: TestClient) -> None:
-    monkeypatch.setattr("app.cli.getpass", lambda _: "a-strong-admin-pass")
-    create_admin("Boss@X.com", "The Boss")
+def test_create_superadmin_cli(monkeypatch: pytest.MonkeyPatch, client: TestClient) -> None:
+    monkeypatch.setattr("app.cli.getpass", lambda _: "a-strong-owner-pass")
+    create_superadmin("Boss@X.com", "The Boss")
     with SessionLocal() as db:
         user = db.scalars(select(User)).one()
-    assert (user.email, user.role, user.must_change_password) == ("boss@x.com", "admin", False)
-    login(client, "boss@x.com", "a-strong-admin-pass")
+    assert (user.email, user.role, user.company_id, user.must_change_password) == (
+        "boss@x.com", "super_admin", None, False,
+    )  # fmt: skip
+    login(client, "boss@x.com", "a-strong-owner-pass")
+    assert client.get("/api/v1/auth/me").json()["company"] is None
 
     with pytest.raises(SystemExit):  # duplicate email
-        create_admin("boss@x.com", "Again")
+        create_superadmin("boss@x.com", "Again")
     monkeypatch.setattr("app.cli.getpass", lambda _: "short")
     with pytest.raises(SystemExit):
-        create_admin("other@x.com", "Other")
+        create_superadmin("other@x.com", "Other")

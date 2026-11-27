@@ -38,7 +38,6 @@ class LoadIn(BaseModel):
     model_config = ConfigDict(extra="ignore")
 
     customer_id: uuid.UUID
-    dispatcher_id: OptId = None
     customer_ref: Opt = None
     equipment_type: Opt = None
     freight_terms: Literal["prepaid", "collect", "third_party"] = "prepaid"
@@ -96,12 +95,6 @@ class EventIn(BaseModel):
     note: Text = None
 
 
-class AdjustmentIn(BaseModel):
-    kind: Literal["addition", "deduction", "reimbursement"]
-    description: Annotated[str, Field(min_length=1, max_length=255)]
-    amount_cents: Annotated[int, Field(gt=0, le=2_000_000_000)]
-
-
 # ---- Output -------------------------------------------------------------------------------
 
 
@@ -123,11 +116,6 @@ class StopOut(StopIn):
 
 
 class ChargeOut(ChargeIn):
-    model_config = ConfigDict(from_attributes=True)
-    id: uuid.UUID
-
-
-class AdjustmentOut(AdjustmentIn):
     model_config = ConfigDict(from_attributes=True)
     id: uuid.UUID
 
@@ -195,16 +183,16 @@ class LoadOut(LoadIn):
     carrier: Ref | None
     stops: list[StopOut]  # type: ignore[assignment]
     charges: list[ChargeOut]  # type: ignore[assignment]
-    pay_adjustments: list[AdjustmentOut]
     money: dict[str, Any]
     allowed_moves: list[str]
     invoice_id: uuid.UUID | None
     invoice_number: int | None
     invoice_status: str | None
-    driver_settlement_id: uuid.UUID | None
+    invoice_sent_at: datetime | None
     delivered_at: datetime | None
-    completed_at: datetime | None
+    sent_to_accounts_at: datetime | None
     locked_reason: str | None
+    can_reopen: bool  # Admin/Accounts: send the load back to its dispatcher
 
 
 class LoadPage(BaseModel):

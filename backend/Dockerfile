@@ -10,8 +10,7 @@ RUN apt-get update \
  && rm -rf /var/lib/apt/lists/*
 
 WORKDIR /app
-COPY pyproject.toml alembic.ini ./
-COPY alembic ./alembic
+COPY pyproject.toml ./
 COPY app ./app
 # Editable install keeps app/templates next to the code. uvicorn-worker replaces the
 # deprecated uvicorn.workers module.

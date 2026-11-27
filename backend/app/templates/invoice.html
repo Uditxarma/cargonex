@@ -12,7 +12,7 @@
     <div class="label">Bill to</div>
     <strong>{{ customer.name }}</strong><br>
     {% if customer.address1 %}{{ customer.address1 }}{% if customer.address2 %}, {{ customer.address2 }}{% endif %}<br>{% endif %}
-    {% if customer.city %}{{ customer.city }}, {{ customer.state }} {{ customer.postal_code or "" }}<br>{% endif %}
+    {% if customer | place %}{{ customer | place }}<br>{% endif %}
     {{ customer.contact_name or "" }} {{ customer.email or "" }}
   </div>
   <div class="box">
@@ -28,7 +28,7 @@
     <div>
       {% for stop in s.stops %}
         <div><span class="label">{{ "Pickup" if stop.stop_type == "pickup" else "Delivery" }}</span>
-        {{ stop.location.name }} — {{ stop.location.city or "" }}{% if stop.location.state %}, {{ stop.location.state }}{% endif %} · {{ stop.date | date }}
+        {{ stop.location.name }}{% if stop.location | place %} — {{ stop.location | place }}{% endif %}{% if stop.date %} · {{ stop.date | date }}{% endif %}
         {% if stop.reference_numbers %}<span class="muted">· Ref {{ stop.reference_numbers }}</span>{% endif %}</div>
       {% endfor %}
       {% if s.load.customer_notes %}<div class="note" style="margin-top:6px">{{ s.load.customer_notes }}</div>{% endif %}

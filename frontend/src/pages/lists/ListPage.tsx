@@ -16,7 +16,7 @@ import {
   type ListName,
   type ListRow,
 } from '../../api/lists'
-import { useMe } from '../../auth/useMe'
+import { useAccess } from '../../auth/useMe'
 import { Drawer } from '../../components/Drawer'
 import {
   ExpiryDot,
@@ -49,7 +49,10 @@ function useDebounced<T>(value: T, ms = 250) {
 
 function ListScreen<L extends ListName>({ list }: { list: L }) {
   const def = LISTS[list]
-  const canEdit = useMe().data!.role !== 'accounting'
+  const { role } = useAccess()
+  // Only the admin adds customers and truckers; dispatchers add pickup/delivery locations.
+  const canEdit =
+    role === 'admin' || (role === 'dispatcher' && list === 'locations')
   const [q, setQ] = useState('')
   const [active, setActive] = useState<'true' | 'false' | ''>('true')
   const [page, setPage] = useState(1)
@@ -82,7 +85,13 @@ function ListScreen<L extends ListName>({ list }: { list: L }) {
     <div>
       <PageHeader
         title={def.title}
-        subtitle={canEdit ? undefined : 'View only for your role.'}
+        subtitle={
+          canEdit
+            ? undefined
+            : list === 'customers' && role === 'dispatcher'
+              ? 'The customers your admin assigned to you. View only.'
+              : 'View only. Your admin adds and changes these.'
+        }
         actions={
           canEdit && (
             <>

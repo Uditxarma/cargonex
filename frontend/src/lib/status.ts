@@ -1,4 +1,5 @@
 // Status labels and colours. The backend decides which moves are allowed (allowed_moves).
+// "To Invoice" hands the load to Accounts; it then leaves the dispatcher's screens.
 
 export type Status =
   | 'pending'
@@ -10,7 +11,8 @@ export type Status =
   | 'unloading'
   | 'in_yard'
   | 'delivered'
-  | 'completed'
+  | 'to_invoice'
+  | 'invoiced'
   | 'refused'
   | 'deleted'
 
@@ -48,8 +50,12 @@ export const STATUS: Record<Status, { label: string; badge: string }> = {
     label: 'Delivered',
     badge: 'bg-emerald-50 text-emerald-800 ring-emerald-300',
   },
-  completed: {
-    label: 'Completed',
+  to_invoice: {
+    label: 'To Invoice',
+    badge: 'bg-lime-50 text-lime-900 ring-lime-400',
+  },
+  invoiced: {
+    label: 'Invoiced',
     badge: 'bg-green-100 text-green-900 ring-green-400',
   },
   refused: {
@@ -74,3 +80,6 @@ export const BOARD_STATUSES: Status[] = [
 ]
 
 export const ALL_STATUSES = Object.keys(STATUS) as Status[]
+
+/** With Accounts: hidden from dispatchers, locked for editing until reopened. */
+export const WITH_ACCOUNTS: Status[] = ['to_invoice', 'invoiced']

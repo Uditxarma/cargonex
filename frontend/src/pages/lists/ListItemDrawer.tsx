@@ -2,17 +2,16 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { type FormEvent, useState } from 'react'
 import { ApiError } from '../../api/client'
 import {
-  addRecurring,
   createItem,
-  listRecurring,
   type ListName,
   type ListRow,
   updateItem,
-  updateRecurring,
 } from '../../api/lists'
+import { listUsers } from '../../api/users'
+import { useAccess } from '../../auth/useMe'
 import { Drawer } from '../../components/Drawer'
 import { Field, MoneyInput } from '../../components/ui'
-import { money, type PayType } from '../../lib/money'
+import { type PayType } from '../../lib/money'
 import { toast } from '../../lib/toast'
 import { type FieldDef, LISTS } from './listDefs'
 
@@ -118,6 +117,7 @@ function ItemForm<L extends ListName>({
               field={f}
               value={values[f.key]}
               payType={values.default_pay_type as PayType}
+              shownName={values.dispatcher_name as string | null}
               error={fieldErrors[f.key]}
               onChange={(v) => set(f.key, v)}
             />
@@ -146,11 +146,6 @@ function ItemForm<L extends ListName>({
           </div>
         )}
       </form>
-      {list === 'drivers' && item && (
-        <div className="mt-6">
-          <RecurringItems driverId={item.id} readOnly={readOnly} />
-        </div>
-      )}
     </>
   )
 }
@@ -159,12 +154,14 @@ function FieldInput({
   field,
   value,
   payType,
+  shownName,
   error,
   onChange,
 }: {
   field: FieldDef
   value: unknown
   payType: PayType
+  shownName?: string | null
   error?: string
   onChange: (v: unknown) => void
 }) {
@@ -209,6 +206,14 @@ function FieldInput({
         ))}
       </select>
     )
+  else if (kind === 'dispatcher')
+    control = (
+      <DispatcherSelect
+        value={(value as string | null) ?? null}
+        shownName={shownName ?? null}
+        onChange={onChange}
+      />
+    )
   else if (kind === 'money')
     control = (
       <MoneyInput
@@ -222,7 +227,7 @@ function FieldInput({
       <MoneyInput
         value={(value as number | null) ?? 0}
         onChange={(c) => onChange(c ?? 0)}
-        prefix={payType === 'percent' ? '%' : '$'}
+        prefix={payType === 'percent' ? '%' : 'AED'}
         placeholder={payType === 'percent' ? '80' : '0.65'}
       />
     )
@@ -249,10 +254,10 @@ function FieldInput({
   const hint =
     kind === 'payrate'
       ? {
-          per_mile: 'Dollars per mile, e.g. 0.65',
+          per_mile: 'AED per mile, e.g. 2.40',
           percent: 'Percent of line haul + FSC + P/D, e.g. 80',
-          hourly: 'Dollars per hour',
-          flat: 'Dollars per load',
+          hourly: 'AED per hour',
+          flat: 'AED per load',
         }[payType]
       : field.hint
   return (
@@ -262,114 +267,39 @@ function FieldInput({
   )
 }
 
-function RecurringItems({
-  driverId,
-  readOnly,
+/** The admin assigns a customer to one dispatcher; others just see who it is. */
+function DispatcherSelect({
+  value,
+  shownName,
+  onChange,
 }: {
-  driverId: string
-  readOnly?: boolean
+  value: string | null
+  shownName: string | null
+  onChange: (v: string | null) => void
 }) {
-  const queryClient = useQueryClient()
-  const key = ['drivers', 'recurring', driverId]
-  const items = useQuery({
-    queryKey: key,
-    queryFn: () => listRecurring(driverId),
+  const isAdmin = useAccess().role === 'admin'
+  const users = useQuery({
+    queryKey: ['users'],
+    queryFn: listUsers,
+    enabled: isAdmin,
   })
-  const [kind, setKind] = useState<'addition' | 'deduction'>('deduction')
-  const [description, setDescription] = useState('')
-  const [amount, setAmount] = useState<number | null>(null)
-
-  const refresh = () => queryClient.invalidateQueries({ queryKey: key })
-  const onError = (e: Error) => toast(e.message, 'error')
-  const add = useMutation({
-    mutationFn: () =>
-      addRecurring(driverId, {
-        kind,
-        description,
-        amount_cents: amount ?? 0,
-        is_active: true,
-      }),
-    onSuccess: () => {
-      refresh()
-      setDescription('')
-      setAmount(null)
-    },
-    onError,
-  })
-  const toggle = useMutation({
-    mutationFn: (i: NonNullable<typeof items.data>[number]) =>
-      updateRecurring(driverId, i.id, { ...i, is_active: !i.is_active }),
-    onSuccess: refresh,
-    onError,
-  })
-
+  if (!isAdmin)
+    return <input className="input" value={shownName ?? '—'} disabled />
+  const dispatchers = (users.data ?? []).filter(
+    (u) => u.role === 'dispatcher' && (u.is_active || u.id === value),
+  )
   return (
-    <section className="border-t border-slate-200 pt-4">
-      <h3 className="text-sm font-semibold text-slate-900">Recurring items</h3>
-      <p className="mb-2 text-xs text-slate-500">
-        Applied once per settlement, e.g. insurance or an ELD fee.
-      </p>
-      {items.data?.length ? (
-        <ul className="mb-3 divide-y divide-slate-100 rounded-md border border-slate-200 text-sm">
-          {items.data.map((i) => (
-            <li
-              key={i.id}
-              className={`flex items-center justify-between px-3 py-1.5 ${i.is_active ? '' : 'text-slate-400 line-through'}`}
-            >
-              <span>
-                {i.description}{' '}
-                <span className="text-xs text-slate-500">({i.kind})</span>
-              </span>
-              <span className="flex items-center gap-2">
-                {i.kind === 'deduction' ? '−' : '+'}
-                {money(i.amount_cents)}
-                {!readOnly && (
-                  <button
-                    type="button"
-                    className="text-xs text-teal-700 hover:underline"
-                    onClick={() => toggle.mutate(i)}
-                  >
-                    {i.is_active ? 'Stop' : 'Resume'}
-                  </button>
-                )}
-              </span>
-            </li>
-          ))}
-        </ul>
-      ) : (
-        <p className="mb-3 text-sm text-slate-500">None.</p>
-      )}
-      {!readOnly && (
-        <div className="grid grid-cols-[7rem_1fr_7rem_auto] items-end gap-2">
-          <select
-            aria-label="Kind"
-            className="input"
-            value={kind}
-            onChange={(e) =>
-              setKind(e.target.value as 'addition' | 'deduction')
-            }
-          >
-            <option value="deduction">Deduction</option>
-            <option value="addition">Addition</option>
-          </select>
-          <input
-            aria-label="Description"
-            className="input"
-            placeholder="Description"
-            value={description}
-            onChange={(e) => setDescription(e.target.value)}
-          />
-          <MoneyInput ariaLabel="Amount" value={amount} onChange={setAmount} />
-          <button
-            type="button"
-            className="btn"
-            disabled={!description || !amount || add.isPending}
-            onClick={() => add.mutate()}
-          >
-            Add
-          </button>
-        </div>
-      )}
-    </section>
+    <select
+      className="input"
+      value={value ?? ''}
+      onChange={(e) => onChange(e.target.value || null)}
+    >
+      <option value="">Not assigned</option>
+      {dispatchers.map((u) => (
+        <option key={u.id} value={u.id}>
+          {u.full_name}
+        </option>
+      ))}
+    </select>
   )
 }
