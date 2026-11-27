@@ -5,8 +5,8 @@
 <title>{% block title %}{% endblock %}</title>
 <style>
   @page { size: A4; margin: 14mm 14mm 18mm;
-    @bottom-left { content: "{{ company.name }}"; font-size: 8pt; color: #64748b; }
-    @bottom-right { content: "Page " counter(page) " of " counter(pages); font-size: 8pt; color: #64748b; } }
+    @bottom-left { content: "{{ company.name }}"; font-family: Inter, "Helvetica Neue", Arial, sans-serif; font-size: 8pt; color: #64748b; }
+    @bottom-right { content: "Page " counter(page) " of " counter(pages); font-family: Inter, "Helvetica Neue", Arial, sans-serif; font-size: 8pt; color: #64748b; } }
   * { box-sizing: border-box; }
   body { font-family: Inter, "Helvetica Neue", Arial, sans-serif; font-size: 9.5pt; color: #0f172a; line-height: 1.4; margin: 0; }
   h1 { font-size: 17pt; margin: 0; letter-spacing: .02em; color: #0f1b2d; }
@@ -41,7 +41,7 @@
       <strong>{{ company.name }}</strong><br>
       {% if company.address1 %}{{ company.address1 }}{% if company.address2 %}, {{ company.address2 }}{% endif %}<br>{% endif %}
       {% if company | place %}{{ company | place }}<br>{% endif %}
-      {% if company.phone %}{{ company.phone }}{% endif %}{% if company.email %} · {{ company.email }}{% endif %}<br>
+      {% if company.phone or company.email %}{{ [company.phone, company.email] | select | join(" · ") }}<br>{% endif %}
       {% if company.mc_number %}MC {{ company.mc_number }}{% endif %}{% if company.dot_number %} · DOT {{ company.dot_number }}{% endif %}
     </div>
     <div class="doc-title">

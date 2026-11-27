@@ -9,8 +9,8 @@
     <div class="label">Shipper</div>
     {% if shipper %}
       <strong>{{ shipper.location.name }}</strong><br>
-      {{ shipper.location.address1 or "" }}<br>
-      {{ shipper.location | place }}<br>
+      {% if shipper.location.address1 %}{{ shipper.location.address1 }}<br>{% endif %}
+      {% if shipper.location | place %}{{ shipper.location | place }}<br>{% endif %}
       <span class="label">Pickup</span> {{ shipper.date | date }}
     {% else %}—{% endif %}
   </div>
@@ -18,15 +18,15 @@
     <div class="label">Consignee</div>
     {% if consignee %}
       <strong>{{ consignee.location.name }}</strong><br>
-      {{ consignee.location.address1 or "" }}<br>
-      {{ consignee.location | place }}<br>
+      {% if consignee.location.address1 %}{{ consignee.location.address1 }}<br>{% endif %}
+      {% if consignee.location | place %}{{ consignee.location | place }}<br>{% endif %}
       <span class="label">Delivery</span> {{ consignee.date | date }}
     {% else %}—{% endif %}
   </div>
   <div class="box">
     <div class="label">Carrier</div>
     <strong>{{ load.carrier.name if load.carrier else company.name }}</strong><br>
-    {% if load.truck %}Truck {{ load.truck.unit_number }}{% endif %}{% if load.trailer %} · Trailer {{ load.trailer.unit_number }}{% endif %}<br>
+    {% if load.truck or load.trailer %}{% if load.truck %}Truck {{ load.truck.unit_number }}{% endif %}{% if load.trailer %} · Trailer {{ load.trailer.unit_number }}{% endif %}<br>{% endif %}
     <span class="label">Reference / PO</span> {{ load.customer_ref or "—" }}{% if references %}, {{ references | join(", ") }}{% endif %}
   </div>
 </div>
@@ -40,7 +40,7 @@
   {% else %}
     <tr><td colspan="3" class="muted">No items entered.</td></tr>
   {% endfor %}
-  <tr class="total"><td>{{ total_pieces or "" }}</td><td>Total</td><td class="num">{{ "{:,}".format(total_weight) if total_weight else "" }}</td></tr>
+  {% if items %}<tr class="total"><td>{{ total_pieces or "" }}</td><td>Total</td><td class="num">{{ "{:,}".format(total_weight) if total_weight else "" }}</td></tr>{% endif %}
   </tbody>
 </table>
 
