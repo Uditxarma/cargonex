@@ -5,7 +5,7 @@ from typing import Annotated, Any, Literal
 
 from pydantic import BaseModel, BeforeValidator, ConfigDict, Field
 
-from app.schemas.lists import Opt, OptDate, OptInt, Text, _blank_to_none
+from app.schemas.lists import Opt, OptDate, OptInt, Req, Text, _blank_to_none
 
 Money = Annotated[int, Field(ge=0, le=2_000_000_000)]
 RateType = Literal["flat", "per_mile"]
@@ -17,7 +17,11 @@ OptId = Annotated[uuid.UUID | None, BeforeValidator(_blank_to_none)]
 
 class StopIn(BaseModel):
     stop_type: Literal["pickup", "delivery"]
-    location_id: uuid.UUID
+    # Typed in by the dispatcher (no map lookup). Stored once per company as a Location row.
+    location_name: Req
+    address: Opt = None
+    city: Opt = None
+    state: Opt = None
     date: OptDate = None
     time_from: OptTime = None
     time_to: OptTime = None
@@ -108,10 +112,6 @@ class StopOut(StopIn):
     model_config = ConfigDict(from_attributes=True)
     id: uuid.UUID
     sequence: int
-    location_name: str
-    address: str | None
-    city: str | None
-    state: str | None
     location_notes: str | None
 
 

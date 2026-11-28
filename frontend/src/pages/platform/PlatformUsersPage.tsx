@@ -1,27 +1,18 @@
-import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
+import { useQuery } from '@tanstack/react-query'
 import { Search } from 'lucide-react'
 import { useState } from 'react'
 import { ROLE_LABEL } from '../../api/auth'
-import {
-  listAllUsers,
-  listCompanies,
-  resetAnyPassword,
-  setUserActive,
-} from '../../api/platform'
-import type { UserWithPassword } from '../../api/users'
-import { useMe } from '../../auth/useMe'
-import { TempPasswordDrawer } from '../../components/TempPasswordDrawer'
+import { listAllUsers, listCompanies } from '../../api/platform'
 import { PageHeader, QueryState, Table } from '../../components/ui'
 import { fmtDateTime } from '../../lib/dates'
-import { toast } from '../../lib/toast'
 
-/** Super admin: every user of every company. */
+/**
+ * Super admin: every user of every company, read-only. Deactivating a user or resetting a
+ * password is done by that company's own admin (Settings → Users).
+ */
 export function PlatformUsersPage() {
-  const me = useMe().data!
-  const queryClient = useQueryClient()
   const [companyId, setCompanyId] = useState('')
   const [q, setQ] = useState('')
-  const [secret, setSecret] = useState<UserWithPassword | null>(null)
   const companies = useQuery({
     queryKey: ['platform', 'companies'],
     queryFn: listCompanies,
@@ -30,27 +21,11 @@ export function PlatformUsersPage() {
     queryKey: ['platform', 'users', companyId, q],
     queryFn: () => listAllUsers({ company_id: companyId, q }),
   })
-  const onError = (e: Error) => toast(e.message, 'error')
-  const toggle = useMutation({
-    mutationFn: ({ id, active }: { id: string; active: boolean }) =>
-      setUserActive(id, active),
-    onSuccess: (u) => {
-      queryClient.invalidateQueries({ queryKey: ['platform'] })
-      toast(`${u.full_name} ${u.is_active ? 'reactivated' : 'deactivated'}.`)
-    },
-    onError,
-  })
-  const reset = useMutation({
-    mutationFn: resetAnyPassword,
-    onSuccess: setSecret,
-    onError,
-  })
-
   return (
     <div>
       <PageHeader
         title="All users"
-        subtitle="Everyone who can sign in, across every company."
+        subtitle="Everyone who can sign in, across every company. View only: each company's admin deactivates users and resets passwords."
         actions={
           <div className="flex gap-2">
             <select
@@ -97,7 +72,6 @@ export function PlatformUsersPage() {
                 <th>Role</th>
                 <th>Status</th>
                 <th>Last login</th>
-                <th />
               </tr>
             }
           >
@@ -117,44 +91,11 @@ export function PlatformUsersPage() {
                 <td className="whitespace-nowrap">
                   {u.last_login_at ? fmtDateTime(u.last_login_at) : 'Never'}
                 </td>
-                <td className="text-right whitespace-nowrap">
-                  {u.id !== me.id && (
-                    <div className="inline-flex gap-1.5">
-                      <button
-                        className="btn py-1"
-                        disabled={reset.isPending}
-                        onClick={() =>
-                          confirm(
-                            `Reset the password for ${u.full_name}? They will be signed out.`,
-                          ) && reset.mutate(u.id)
-                        }
-                      >
-                        Reset password
-                      </button>
-                      <button
-                        className={
-                          u.is_active ? 'btn btn-danger py-1' : 'btn py-1'
-                        }
-                        disabled={toggle.isPending}
-                        onClick={() =>
-                          (!u.is_active ||
-                            confirm(
-                              `Deactivate ${u.full_name}? They are signed out at once.`,
-                            )) &&
-                          toggle.mutate({ id: u.id, active: !u.is_active })
-                        }
-                      >
-                        {u.is_active ? 'Deactivate' : 'Reactivate'}
-                      </button>
-                    </div>
-                  )}
-                </td>
               </tr>
             ))}
           </Table>
         )}
       </QueryState>
-      <TempPasswordDrawer secret={secret} onClose={() => setSecret(null)} />
     </div>
   )
 }

@@ -26,7 +26,6 @@ export type CompanySettings = {
   driver_sheet_note: string | null
   bol_note: string | null
   invoice_note: string | null
-  maps_enabled: boolean
 }
 
 export const getSettings = () => api<CompanySettings>('/settings')

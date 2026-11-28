@@ -10,12 +10,13 @@ from app.db import Base, TimestampMixin
 from app.models.lists import AddressMixin
 
 PLANS = ("trial", "standard")
-# manual: dates set by the super admin (trials, comped accounts). The rest mirror Stripe.
+# manual: dates set by the super admin (the only way companies are set up now). The other
+# values are kept only so old rows stay valid.
 BILLING_STATUSES = ("manual", "pending", "active", "past_due", "canceled")
 
 SUSPENDED = "Your company's account is suspended. Contact CARGONEX support."
-UNPAID_ADMIN = "Your subscription is not paid. Pay or renew it on the Billing page."
-UNPAID_STAFF = "Your company's subscription is not paid. Ask your admin to renew it."
+UNPAID_ADMIN = "Your subscription has ended. Contact CARGONEX to renew it."
+UNPAID_STAFF = "Your company's subscription has ended. Ask your admin to contact CARGONEX."
 
 
 class Company(TimestampMixin, AddressMixin, Base):
@@ -59,8 +60,8 @@ class Company(TimestampMixin, AddressMixin, Base):
         """Why this company's users cannot work right now, or None.
 
         suspended: switched off by the super admin; nobody gets in.
-        unpaid: sign-up not paid yet, or the paid-through date passed. Its admin can still
-        reach the Billing page to pay; everyone else is kept out.
+        unpaid: the subscription end date set by the super admin has passed; nobody in the
+        company can sign in until the super admin extends it.
         """
         if not self.is_active:
             return "suspended"
@@ -75,12 +76,11 @@ class Company(TimestampMixin, AddressMixin, Base):
         """ok | unpaid | suspended, for the frontend."""
         return self.access_problem(date.today()) or "ok"
 
-    def block_reason(self, role: str, today: date, *, allow_unpaid: bool = False) -> str | None:
-        """The message that keeps a user of this company out, or None. allow_unpaid lets an
-        admin through to pay (billing endpoints, sign-in)."""
+    def block_reason(self, role: str, today: date) -> str | None:
+        """The message that keeps a user of this company out, or None."""
         problem = self.access_problem(today)
         if problem == "suspended":
             return SUSPENDED
-        if problem == "unpaid" and not (allow_unpaid and role == "admin"):
+        if problem == "unpaid":
             return UNPAID_ADMIN if role == "admin" else UNPAID_STAFF
         return None

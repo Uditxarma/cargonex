@@ -50,9 +50,8 @@ function useDebounced<T>(value: T, ms = 250) {
 function ListScreen<L extends ListName>({ list }: { list: L }) {
   const def = LISTS[list]
   const { role } = useAccess()
-  // Only the admin adds customers and truckers; dispatchers add pickup/delivery locations.
-  const canEdit =
-    role === 'admin' || (role === 'dispatcher' && list === 'locations')
+  // Only the admin adds customers, drivers, trucks and trailers.
+  const canEdit = role === 'admin'
   const [q, setQ] = useState('')
   const [active, setActive] = useState<'true' | 'false' | ''>('true')
   const [page, setPage] = useState(1)

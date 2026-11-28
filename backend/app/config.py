@@ -22,15 +22,6 @@ class Settings(BaseSettings):
     storage_dir: str = "storage"  # local backend only, relative to backend/
     s3_bucket: str = ""
     aws_region: str = "me-central-1"  # UAE
-    smtp_host: str = ""  # blank = log emails instead of sending
-    smtp_port: int = 587
-    smtp_user: str = ""
-    smtp_password: str = ""
-    mail_from: str = ""
-    google_maps_api_key: str = ""
-    # Stripe (subscriptions). Blank = online payment is off; the pay buttons say so.
-    stripe_secret_key: str = ""
-    stripe_webhook_secret: str = ""
 
     @field_validator("database_url")
     @classmethod

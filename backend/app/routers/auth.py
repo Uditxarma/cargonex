@@ -56,11 +56,9 @@ def login(
         db.commit()
         raise HTTPException(status.HTTP_401_UNAUTHORIZED, "Invalid email or password.")
 
-    # Right password, but the company cannot be used: say so plainly. An unpaid company's
-    # admin still signs in, to reach the Billing page.
-    if user.company and (
-        problem := user.company.block_reason(user.role, date.today(), allow_unpaid=True)
-    ):
+    # Right password, but the company cannot be used (suspended, or its subscription ended):
+    # say so plainly.
+    if user.company and (problem := user.company.block_reason(user.role, date.today())):
         log_audit(db, request, "login_failed", actor_id=None, company_id=user.company_id,
                   entity_id=user.id,
                   details={"email": body.email, "reason": "subscription"})  # fmt: skip
@@ -90,7 +88,7 @@ def refresh(request: Request, response: Response, db: Session = Depends(get_db))
     if not token or token.revoked_at or token.expires_at <= now or not token.user.is_active:
         raise HTTPException(status.HTTP_401_UNAUTHORIZED, "Session expired. Sign in again.")
     company = token.user.company
-    if company and company.block_reason(token.user.role, date.today(), allow_unpaid=True):
+    if company and company.block_reason(token.user.role, date.today()):
         raise HTTPException(status.HTTP_401_UNAUTHORIZED, "Session expired. Sign in again.")
 
     token.revoked_at = now

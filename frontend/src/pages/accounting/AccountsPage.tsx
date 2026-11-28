@@ -1,18 +1,16 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import { FileText, Mail, Search, Undo2 } from 'lucide-react'
+import { FileText, Search, Undo2 } from 'lucide-react'
 import { useState } from 'react'
 import { Link } from 'react-router-dom'
 import {
   type AccountsRow,
   type AccountsTab,
   createInvoice,
-  emailInvoice,
   getAccountsLoads,
   getAccountsSummary,
   type InvoiceAction,
   invoicePdfUrl,
   markInvoice,
-  voidInvoice,
 } from '../../api/accounting'
 import { reopenLoad } from '../../api/loads'
 import { PageHeader, QueryState, TabButtons, Table } from '../../components/ui'
@@ -77,25 +75,13 @@ export function AccountsPage() {
       )(),
     onError,
   })
-  const voidIt = useMutation({
-    mutationFn: voidInvoice,
-    onSuccess: done('Invoice voided. Its loads are waiting to be invoiced.'),
-    onError,
-  })
-  const email = useMutation({
-    mutationFn: ({ id, to }: { id: string; to: string[] }) =>
-      emailInvoice(id, { to }),
-    onSuccess: (r) =>
-      done(`Invoice ${r.invoice.invoice_number}: ${r.detail}`)(),
-    onError,
-  })
   const reopen = useMutation({
     mutationFn: ({ row, reason }: { row: AccountsRow; reason: string }) =>
       reopenLoad(row.load_id, row.version, reason),
     onSuccess: done('Load reopened and sent back to its dispatcher.'),
     onError,
   })
-  const busy = [invoice, mark, voidIt, email, reopen].some((m) => m.isPending)
+  const busy = [invoice, mark, reopen].some((m) => m.isPending)
 
   const data = rows.data ?? []
   const selected = data.filter((r) => picked.has(r.load_id))
@@ -134,15 +120,6 @@ export function AccountsPage() {
         : `Reopen load #${r.load_number} and send it back to ${r.dispatcher_name ?? 'the dispatcher'}? Reason:`,
     )
     if (reason?.trim()) reopen.mutate({ row: r, reason: reason.trim() })
-  }
-
-  function askEmail(r: AccountsRow) {
-    const to = prompt(`Email invoice ${r.invoice_number} to (comma-separated):`)
-    const list = to
-      ?.split(',')
-      .map((s) => s.trim())
-      .filter(Boolean)
-    if (list?.length) email.mutate({ id: r.invoice_id!, to: list })
   }
 
   const invoiced = tab !== 'to_invoice'
@@ -319,13 +296,6 @@ export function AccountsPage() {
                         <button
                           className="btn py-1"
                           disabled={busy}
-                          onClick={() => askEmail(r)}
-                        >
-                          <Mail size={14} /> Email
-                        </button>
-                        <button
-                          className="btn py-1"
-                          disabled={busy}
                           onClick={() =>
                             mark.mutate({ id: r.invoice_id!, action: 'sent' })
                           }
@@ -358,19 +328,6 @@ export function AccountsPage() {
                           Not sent
                         </button>
                       </>
-                    )}
-                    {openInvoice && r.invoice_id && (
-                      <button
-                        className="btn btn-danger py-1"
-                        disabled={busy}
-                        onClick={() =>
-                          confirm(
-                            `Void invoice ${r.invoice_number}? The number is kept (never reused) and its loads go back to Waiting to invoice.`,
-                          ) && voidIt.mutate(r.invoice_id!)
-                        }
-                      >
-                        Void
-                      </button>
                     )}
                     {tab === 'paid' && r.invoice_id && (
                       <button

@@ -33,12 +33,6 @@ export function RequireRole({
     return <Navigate to="/login" state={{ from: location.pathname }} replace />
   if (user.must_change_password)
     return <Navigate to="/change-password" replace />
-  if (
-    user.company?.access === 'unpaid' &&
-    location.pathname !== '/billing' &&
-    roles
-  )
-    return <Navigate to="/billing" replace />
   if (!roles) return <Outlet />
 
   const isSuper = user.role === 'super_admin'

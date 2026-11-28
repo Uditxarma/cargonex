@@ -16,7 +16,7 @@ from sqlalchemy.orm import Session
 
 from app.models.accounting import Invoice
 from app.models.company import Company
-from app.models.lists import Carrier, Customer, Driver, Location, Trailer, Truck
+from app.models.lists import TRUCK_TYPES, Customer, Driver, Location, Trailer, Truck
 from app.models.load import Load, LoadEvent, Stop
 from app.models.user import User
 from app.security import hash_password, log_audit
@@ -58,13 +58,10 @@ DRIVERS = [  # first, last, pay type, rate, medical card offset days
     ("Suresh", "Nair", "hourly", 4_000, 500),
 ]
 
-TRUCKS = [("DXB-101", "Volvo", "FH16"), ("DXB-102", "Mercedes-Benz", "Actros"),
-          ("DXB-103", "MAN", "TGX"), ("DXB-104", "Scania", "R500")]  # fmt: skip
+TRUCKS = [("DXB-101", "Volvo", "FH16", 4), ("DXB-102", "Mercedes-Benz", "Actros", 6),
+          ("DXB-103", "MAN", "TGX", 7), ("DXB-104", "Scania", "R500", 4)]  # fmt: skip
 TRAILERS = [("TR-301", "Flatbed 40'"), ("TR-302", "Reefer 40'"), ("TR-303", "Curtainsider")]
-CARRIERS = [("Sahara Haulage LLC", "Dubai", 220), ("Oasis Transport", "Sharjah", 180),
-            ("Liwa Movers", "Abu Dhabi", -15)]  # expired insurance  # fmt: skip
-
-EQUIPMENT = ["Flatbed", "Reefer", "Curtainsider", "Box"]
+EQUIPMENT = [TRUCK_TYPES[i] for i in (4, 6, 7, 17)]
 
 # (days ago of pickup, status, dispatcher index)
 PLAN: list[tuple[int, str, int]] = (
@@ -75,7 +72,7 @@ PLAN: list[tuple[int, str, int]] = (
     + [(d, "delivered", d % 2) for d in (7, 5, 3)]
     + [(2, "on_route", 0), (1, "on_route", 1), (1, "unloading", 0), (0, "loading", 1),
        (0, "dispatched", 0), (-1, "covered", 1), (-2, "open", 0), (-3, "open", 1),
-       (-3, "pending", 0), (-1, "refused", 1)]
+       (-1, "refused", 1)]
 )  # fmt: skip
 
 PATHS = {
@@ -202,6 +199,7 @@ def seed(db: Session) -> dict[str, str]:  # noqa: C901 - one linear script
             "unit_number",
             company_id=cid,
             unit_number=u,
+            truck_type=TRUCK_TYPES[ti],
             make=mk,
             model=md,
             year=2022,
@@ -211,7 +209,7 @@ def seed(db: Session) -> dict[str, str]:  # noqa: C901 - one linear script
             inspection_expiry=today + timedelta(days=200),
             insurance_expiry=today + timedelta(days=250),
         )  # fmt: skip
-        for i, (u, mk, md) in enumerate(TRUCKS)
+        for i, (u, mk, md, ti) in enumerate(TRUCKS)
     ]
     trailers = [
         _get_or_create(
@@ -225,23 +223,7 @@ def seed(db: Session) -> dict[str, str]:  # noqa: C901 - one linear script
         )  # fmt: skip
         for u, t in TRAILERS
     ]
-    carriers = [
-        _get_or_create(
-            db,
-            Carrier,
-            "name",
-            company_id=cid,
-            name=n,
-            city=c,
-            country="AE",
-            phone=f"+971 4 555 03{i:02d}",
-            insurance_provider="Gulf Insurance",
-            insurance_expiry=today + timedelta(days=ins),
-        )  # fmt: skip
-        for i, (n, c, ins) in enumerate(CARRIERS)
-    ]
-
-    good_drivers, good_carriers = drivers[1:], carriers[:2]
+    good_drivers = drivers[1:]
     loads_by_stage: dict[str, list[Load]] = {}
     for n, (days_ago, stage, d) in enumerate(sorted(PLAN, key=lambda p: -p[0])):
         dispatcher = dispatchers[d]
@@ -266,16 +248,11 @@ def seed(db: Session) -> dict[str, str]:  # noqa: C901 - one linear script
             Stop(sequence=2, stop_type="delivery", location_id=dest.id, date=delivery_day,
                  time_from=time(9), time_to=time(17)),
         ]  # fmt: skip
-        if status not in ("pending", "open", "refused"):
-            if n % 3 != 2:
-                load.assignment_type = "driver"
-                load.driver_id = good_drivers[n % len(good_drivers)].id
-                load.truck_id = trucks[1 + n % (len(trucks) - 1)].id
-                load.trailer_id = trailers[n % len(trailers)].id
-            else:
-                load.assignment_type = "carrier"
-                load.carrier_id = good_carriers[n % len(good_carriers)].id
-                load.carr_rate_cents = round(load.cust_rate_cents * 0.82 / 100) * 100
+        if status not in ("open", "refused"):
+            load.assignment_type = "driver"
+            load.driver_id = good_drivers[n % len(good_drivers)].id
+            load.truck_id = trucks[1 + n % (len(trucks) - 1)].id
+            load.trailer_id = trailers[n % len(trailers)].id
         if status == "refused":
             load.previous_status = "open"
         if status in ("delivered", "to_invoice"):
@@ -285,8 +262,7 @@ def seed(db: Session) -> dict[str, str]:  # noqa: C901 - one linear script
         db.add(load)
         db.flush()
         db.refresh(load)  # load the relationships the money maths reads
-        if status != "pending":
-            load.load_number = next_load_number(db, cid)
+        load.load_number = next_load_number(db, cid)
 
         step_time = _at(pickup_day - timedelta(days=2), 9)
         prev = None

@@ -23,8 +23,13 @@ describe('role-aware sidebar', () => {
     expect(labels('accounts')).toEqual(['Accounts Portal'])
   })
 
-  it('shows an unpaid company admin only Billing', () => {
-    expect(labels('admin', false, true)).toEqual(['Billing'])
+  it('has no carriers, locations or billing pages', () => {
+    const all = labels('admin')
+    expect(all).toEqual(
+      expect.arrayContaining(['Customers', 'Drivers', 'Trucks', 'Trailers']),
+    )
+    for (const gone of ['Carriers', 'Locations', 'Billing'])
+      expect(all).not.toContain(gone)
   })
 
   it('gives the super admin the platform, plus the company once one is open', () => {

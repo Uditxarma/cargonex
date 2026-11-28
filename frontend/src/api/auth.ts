@@ -11,7 +11,7 @@ export type CompanyBrief = {
   is_active: boolean
   subscription_ends_on: string | null
   billing_status: string
-  /** unpaid: only the admin may sign in, and only to pay on the Billing page */
+  /** unpaid: the subscription ended; nobody in the company can sign in */
   access: 'ok' | 'unpaid' | 'suspended'
 }
 

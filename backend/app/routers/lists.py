@@ -1,10 +1,11 @@
-"""The six master lists share one set of endpoints: list/search, create, get, patch,
+"""The four master lists share one set of endpoints: list/search, create, get, patch,
 CSV import and CSV template. Each list only declares its model, schemas, search columns and
 who may change it.
 
-Rules: only the client admin adds or changes customers, drivers, trucks, trailers and carriers,
-and assigns each customer to a dispatcher. Dispatchers may add pickup/delivery locations, and
-see only the customers assigned to them. Every row belongs to one company.
+Rules: only the client admin adds or changes customers, drivers, trucks and trailers,
+and assigns each customer to a dispatcher. Dispatchers see only the customers assigned to
+them. Stop places are typed on the load, and there is no carriers list. Every row belongs to
+one company.
 """
 
 import csv
@@ -23,18 +24,14 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import InstrumentedAttribute, Session
 
 from app.db import Base, get_db
-from app.models.lists import Carrier, Customer, Driver, Location, Trailer, Truck
+from app.models.lists import Customer, Driver, Trailer, Truck
 from app.models.user import User
 from app.schemas.lists import (
-    CarrierIn,
-    CarrierOut,
     CustomerIn,
     CustomerOut,
     DriverIn,
     DriverOut,
     ImportResult,
-    LocationIn,
-    LocationOut,
     TrailerIn,
     TrailerOut,
     TruckIn,
@@ -63,20 +60,15 @@ SPECS = [
     ListSpec("customers", Customer, CustomerIn, CustomerOut,
              [Customer.name, Customer.contact_name, Customer.city, Customer.email],
              [Customer.name], ADMIN),
-    ListSpec("locations", Location, LocationIn, LocationOut,
-             [Location.name, Location.city, Location.state, Location.postal_code],
-             [Location.name], DISPATCH),
     ListSpec("drivers", Driver, DriverIn, DriverOut,
              [Driver.first_name, Driver.last_name, Driver.phone, Driver.cdl_number],
              [Driver.last_name, Driver.first_name], ADMIN),
     ListSpec("trucks", Truck, TruckIn, TruckOut,
-             [Truck.unit_number, Truck.make, Truck.plate, Truck.vin], [Truck.unit_number], ADMIN),
+             [Truck.unit_number, Truck.truck_type, Truck.make, Truck.plate, Truck.vin],
+             [Truck.unit_number], ADMIN),
     ListSpec("trailers", Trailer, TrailerIn, TrailerOut,
              [Trailer.unit_number, Trailer.trailer_type, Trailer.plate], [Trailer.unit_number],
              ADMIN),
-    ListSpec("carriers", Carrier, CarrierIn, CarrierOut,
-             [Carrier.name, Carrier.mc_number, Carrier.dot_number, Carrier.city],
-             [Carrier.name], ADMIN),
 ]  # fmt: skip
 
 router = APIRouter(tags=["lists"])

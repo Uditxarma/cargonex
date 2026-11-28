@@ -51,17 +51,12 @@ export function BoardPage() {
     <div>
       <PageHeader
         title="Dispatch board"
-        subtitle="Pending through In Yard. Delivered loads are in Load Summary until you send them to Accounts (To Invoice). Refreshes every 30 seconds."
+        subtitle="Open through In Yard. Delivered loads are in Load Summary until you send them to Accounts (To Invoice). Refreshes every 30 seconds."
         actions={
           canEdit && (
-            <>
-              <Link to="/loads/new?pending=1" className="btn">
-                <Plus size={15} /> New pending load
-              </Link>
-              <Link to="/loads/new" className="btn btn-primary">
-                <Plus size={16} /> New load
-              </Link>
-            </>
+            <Link to="/loads/new" className="btn btn-primary">
+              <Plus size={16} /> New load
+            </Link>
           )
         }
       />

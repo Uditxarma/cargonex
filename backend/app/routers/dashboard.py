@@ -17,7 +17,7 @@ from sqlalchemy.orm import Session
 
 from app.db import get_db
 from app.models.accounting import Invoice
-from app.models.lists import Carrier, Driver, Trailer, Truck
+from app.models.lists import Driver, Trailer, Truck
 from app.models.load import Load, LoadEvent
 from app.routers.loads import visible
 from app.security import Ctx, require_role
@@ -105,7 +105,6 @@ def _expiring(db: Session, ctx: Ctx, today: date) -> list[Attention]:
                            ("insurance_expiry", "Insurance")], "unit_number"),
         ("trailers", Trailer, [("plate_expiry", "Plate"), ("inspection_expiry", "Inspection")],
          "unit_number"),
-        ("carriers", Carrier, [("insurance_expiry", "Insurance")], "name"),
     ]  # fmt: skip
     out = []
     for list_name, model, fields, label in checks:

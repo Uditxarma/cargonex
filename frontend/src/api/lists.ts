@@ -32,16 +32,6 @@ export type Customer = Base &
     dispatcher_name: string | null
   }
 
-export type Location = Base &
-  Address & {
-    name: string
-    contact_name: string | null
-    phone: string | null
-    hours: string | null
-    appointment_required: boolean
-    notes: string | null
-  }
-
 export type Driver = Base & {
   name: string
   first_name: string
@@ -58,6 +48,7 @@ export type Driver = Base & {
 
 export type Truck = Base & {
   unit_number: string
+  truck_type: string | null
   make: string | null
   model: string | null
   year: number | null
@@ -77,30 +68,13 @@ export type Trailer = Base & {
   inspection_expiry: string | null
 }
 
-export type Carrier = Base &
-  Address & {
-    name: string
-    contact_name: string | null
-    phone: string | null
-    email: string | null
-    mc_number: string | null
-    dot_number: string | null
-    tax_id: string | null
-    payment_terms_days: number
-    insurance_provider: string | null
-    insurance_expiry: string | null
-  }
-
-export type ListName =
-  'customers' | 'locations' | 'drivers' | 'trucks' | 'trailers' | 'carriers'
+export type ListName = 'customers' | 'drivers' | 'trucks' | 'trailers'
 
 export type ListRow = {
   customers: Customer
-  locations: Location
   drivers: Driver
   trucks: Truck
   trailers: Trailer
-  carriers: Carrier
 }
 
 export type ListQuery = {

@@ -3,12 +3,11 @@ reopening a load back to its dispatcher. Admin and Accounts only.
 
 Flow: the dispatcher moves a delivered load to To Invoice → it appears here under
 "Waiting to invoice" → Accounts generates an invoice (load becomes Invoiced) → marks it sent
-(or emails it, which marks it sent) → marks it paid. Admin or Accounts can reopen a load at any
+→ marks it paid. Admin or Accounts can reopen a load at any
 point before payment: the load goes back to Delivered, with its dispatcher, and an open
 invoice it was on is voided (its other loads go back to Waiting to invoice).
 """
 
-import smtplib
 import uuid
 from datetime import UTC, date, datetime, timedelta
 from typing import Annotated, Any, Literal
@@ -25,10 +24,9 @@ from app.models.accounting import Invoice
 from app.models.lists import Customer
 from app.models.load import Load
 from app.routers.loads import add_event
-from app.schemas.auth import Email
 from app.schemas.loads import Ref
 from app.security import Ctx, log_audit, require_role
-from app.services import documents, email, pdf, rates
+from app.services import documents, pdf, rates
 from app.services.numbering import next_invoice_number
 
 router = APIRouter(tags=["accounting"])
@@ -288,7 +286,7 @@ def create_invoice(
 
 
 def _back_to_queue(db: Session, ctx: Ctx, inv: Invoice, note: str) -> list[Load]:
-    """Void an open invoice: its loads go back to Waiting to invoice."""
+    """Void an open invoice (done by reopening a load): its loads go back to Waiting to invoice."""
     loads = _invoice_loads(db, inv)
     for load in loads:
         load.invoice_id = None
@@ -298,31 +296,6 @@ def _back_to_queue(db: Session, ctx: Ctx, inv: Invoice, note: str) -> list[Load]
                   to_status="to_invoice", note=note)  # fmt: skip
     inv.status = "void"
     return loads
-
-
-@router.post("/invoices/{invoice_id}/void", response_model=InvoiceOut)
-def void_invoice(
-    invoice_id: uuid.UUID,
-    request: Request,
-    ctx: Ctx = Depends(MONEY),
-    db: Session = Depends(get_db),
-) -> InvoiceOut:
-    """The number stays on the void invoice for the record; the loads wait to be invoiced
-    again."""
-    inv = _get_invoice(db, ctx, invoice_id, for_update=True)
-    if inv.status != "open":
-        raise HTTPException(
-            status.HTTP_409_CONFLICT,
-            "Only unpaid invoices can be voided. Mark it unpaid first."
-            if inv.status == "paid"
-            else "This invoice is already void.",
-        )
-    loads = _back_to_queue(db, ctx, inv, f"Invoice #{inv.invoice_number} voided")
-    _audit(db, request, ctx, "invoice_voided", "invoice", inv.id,
-           invoice_number=inv.invoice_number,
-           load_numbers=[load.load_number for load in loads])  # fmt: skip
-    db.commit()
-    return _invoice_out(db, inv)
 
 
 InvoiceAction = Literal["sent", "unsent", "paid", "unpaid"]
@@ -351,60 +324,6 @@ def _mark(inv: Invoice, action: InvoiceAction) -> None:
         inv.status, inv.paid_at = "open", None
 
 
-class EmailIn(BaseModel):
-    to: Annotated[list[Email], Field(min_length=1, max_length=10)]
-    cc: Annotated[list[Email], Field(max_length=10)] = []
-    message: Annotated[str, Field(max_length=5000)] | None = None
-
-
-class EmailOut(BaseModel):
-    sent: bool
-    detail: str
-    invoice: InvoiceOut
-
-
-@router.post("/invoices/{invoice_id}/email", response_model=EmailOut)
-def email_invoice(
-    invoice_id: uuid.UUID,
-    body: EmailIn,
-    request: Request,
-    ctx: Ctx = Depends(MONEY),
-    db: Session = Depends(get_db),
-) -> EmailOut:
-    """Email the invoice PDF to the customer and mark it sent."""
-    inv = _get_invoice(db, ctx, invoice_id, for_update=True)
-    if inv.status != "open":
-        raise HTTPException(status.HTTP_409_CONFLICT, "Only unpaid invoices can be emailed.")
-    loads = _invoice_loads(db, inv)
-    data = pdf.to_pdf(documents.invoice_html(db, loads, inv))
-    company = ctx.company.name
-    text = (body.message or "Please find our invoice attached.") + (
-        f"\n\n{ctx.user.full_name}\n{company}\n{ctx.user.email}"
-    )
-    try:
-        attachment = (f"invoice-{inv.invoice_number}.pdf", data, "application/pdf")
-        subject = f"{company}: Invoice #{inv.invoice_number}"
-        sent = email.send(body.to, body.cc, subject, text, ctx.user.email, [attachment])
-    except (smtplib.SMTPException, OSError) as e:
-        raise HTTPException(
-            status.HTTP_502_BAD_GATEWAY, f"The mail server refused the email: {e}"
-        ) from None
-    _mark(inv, "sent")
-    note = f"Invoice #{inv.invoice_number} emailed to {', '.join(body.to + body.cc)}"
-    if not sent:
-        note += " (logged, SMTP not configured)"
-    for load in loads:
-        add_event(db, load, ctx.user, "email_sent", note=note)
-    _audit(db, request, ctx, "invoice_emailed", "invoice", inv.id,
-           invoice_number=inv.invoice_number, to=body.to)  # fmt: skip
-    db.commit()
-    return EmailOut(
-        sent=sent,
-        detail="Email sent." if sent else "Logged (SMTP not configured).",
-        invoice=_invoice_out(db, inv),
-    )
-
-
 @router.get("/invoices/{invoice_id}.pdf")
 def invoice_pdf(
     invoice_id: uuid.UUID, ctx: Ctx = Depends(MONEY), db: Session = Depends(get_db)
@@ -429,7 +348,7 @@ def mark_invoice(
     ctx: Ctx = Depends(MONEY),
     db: Session = Depends(get_db),
 ) -> InvoiceOut:
-    """Mark an invoice sent / not sent / paid / unpaid. Declared last so /void and /email
+    """Mark an invoice sent / not sent / paid / unpaid. Declared last so /{invoice_id}.pdf
     match first."""
     inv = _get_invoice(db, ctx, invoice_id, for_update=True)
     _mark(inv, action)

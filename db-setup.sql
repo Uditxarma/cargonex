@@ -151,6 +151,7 @@ CREATE INDEX ix_trailers_company_id ON trailers (company_id);
 
 CREATE TABLE trucks (
 	unit_number VARCHAR(50) NOT NULL,
+	truck_type VARCHAR(100),
 	make VARCHAR(100),
 	model VARCHAR(100),
 	year INTEGER,

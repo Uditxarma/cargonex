@@ -1,4 +1,5 @@
-"""Master lists: customers, locations, drivers, trucks, trailers, carriers. One set per company."""
+"""Master lists: customers, drivers, trucks, trailers (and the places typed on load stops).
+One set per company."""
 
 import uuid
 from datetime import date
@@ -22,6 +23,41 @@ if TYPE_CHECKING:
     from app.models.user import User
 
 PAY_TYPES = ("per_mile", "percent", "hourly", "flat")
+
+# The truck types a company can pick from (the frontend shows the same list).
+TRUCK_TYPES = (
+    "Pickup Truck (1–3 Ton)",
+    "5 Ton Truck",
+    "10 Ton Truck",
+    "15–20 Ton Truck",
+    "Flatbed Truck / Trailer",
+    "Dry Van Trailer",
+    "Reefer Truck / Trailer",
+    "Curtain-Side Truck",
+    "Skeletal Trailer",
+    "Tipper / Dump Truck",
+    "Lowbed / Lowboy Trailer",
+    "Concrete Mixer Truck",
+    "Fuel Tanker Truck",
+    "Water Tanker Truck",
+    "Chemical Tanker Truck",
+    "Car Carrier Truck",
+    "Garbage Compactor Truck",
+    "Box Truck",
+    "Chiller Truck",
+    "Boom Truck",
+    "Crane Truck",
+    "Hook Loader Truck",
+    "Vacuum Tanker Truck",
+    "Livestock Truck",
+    "Logging / Trailer Truck",
+    "Extendable Flatbed Trailer",
+    "Side Loader Truck",
+    "Car Recovery Truck",
+    "Garbage Tipper Truck",
+    "20ft Container Trailer",
+    "40ft Container Trailer",
+)
 
 
 class AddressMixin:
@@ -99,6 +135,7 @@ class Truck(CompanyMixin, TimestampMixin, Base):
     __table_args__ = (UniqueConstraint("company_id", "unit_number", name="trucks_unit_unique"),)
 
     unit_number: Mapped[str] = mapped_column(String(50))
+    truck_type: Mapped[str | None] = mapped_column(String(100))
     make: Mapped[str | None] = mapped_column(String(100))
     model: Mapped[str | None] = mapped_column(String(100))
     year: Mapped[int | None] = mapped_column(Integer)

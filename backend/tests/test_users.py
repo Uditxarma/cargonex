@@ -48,6 +48,22 @@ def test_invited_user_defaults_to_dispatcher_and_must_change_password(client: Te
     assert client.get("/api/v1/auth/me").json()["must_change_password"] is True
 
 
+def test_a_company_has_exactly_one_admin(client: TestClient) -> None:
+    boss = make_user("a@x.com", "admin")
+    staff = make_user("d@x.com", "dispatcher", company=boss.company)
+    login(client, "a@x.com")
+    # No second admin, however it is asked for.
+    r = client.post(USERS, json={"email": "b2@x.com", "full_name": "B2", "role": "admin"})
+    assert r.status_code == 422
+    assert client.patch(f"{USERS}/{staff.id}", json={"role": "admin"}).status_code == 422
+    # The admin cannot be demoted or deactivated (not even by themselves).
+    assert client.patch(f"{USERS}/{boss.id}", json={"role": "dispatcher"}).status_code == 400
+    assert client.patch(f"{USERS}/{boss.id}", json={"is_active": False}).status_code == 400
+    # Other roles can still be changed between staff roles.
+    r = client.patch(f"{USERS}/{staff.id}", json={"role": "accounts"})
+    assert r.status_code == 200 and r.json()["role"] == "accounts"
+
+
 def test_plan_user_limit(client: TestClient) -> None:
     company = make_company("Small Co", max_users=2)
     make_user("a@small.com", "admin", company=company)

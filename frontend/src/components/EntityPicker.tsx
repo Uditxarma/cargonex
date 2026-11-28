@@ -7,10 +7,6 @@ import { getItem, listItems, type ListName, type ListRow } from '../api/lists'
 function entityLabel<L extends ListName>(list: L, item: ListRow[L]): string {
   const any = item as Record<string, unknown>
   if (list === 'trucks' || list === 'trailers') return String(any.unit_number)
-  if (list === 'locations') {
-    const where = [any.city, any.state].filter(Boolean).join(', ')
-    return where ? `${any.name} — ${where}` : String(any.name)
-  }
   return String(any.name)
 }
 

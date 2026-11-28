@@ -17,7 +17,7 @@ from pypdf import PdfReader
 
 from app.models.company import Company
 from tests.conftest import login, make_company, make_user, requires_pdf
-from tests.factories import API, carrier, create_load, driver_and_truck, make_lists, move
+from tests.factories import API, carrier_load, create_load, driver_and_truck, make_lists, move
 
 
 def png(width: int = 120, height: int = 40) -> bytes:
@@ -48,9 +48,8 @@ def read(pdf: bytes, name: str) -> tuple[str, int, int]:
 def _documents(client: TestClient, company: Company) -> dict[str, bytes]:
     """Every PDF the app makes, for one carrier load and one driver load."""
     lists = make_lists(company, None)
-    by_carrier = create_load(client, lists, assignment_type="carrier",
-                             carrier_id=carrier(company, name="Sahara Haulage"),
-                             carr_rate_cents=250_000, customer_ref="PO-77")  # fmt: skip
+    by_carrier = carrier_load(client, company, lists, {"name": "Sahara Haulage"},
+                              {"customer_ref": "PO-77"}, carr_rate_cents=250_000)  # fmt: skip
     driver: dict[str, Any] = driver_and_truck(company)
     by_driver = create_load(client, lists, **driver)
     for to in ("dispatched", "on_route", "delivered", "to_invoice"):

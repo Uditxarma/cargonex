@@ -12,7 +12,8 @@ from fastapi.testclient import TestClient
 
 from app.db import SessionLocal
 from app.models.company import Company
-from app.models.lists import Carrier, Customer, Driver, Location, Truck
+from app.models.lists import Carrier, Customer, Driver, Truck
+from app.models.load import Load
 from app.models.user import User
 
 API = "/api/v1"
@@ -37,18 +38,18 @@ def add(model: type[Any], company: Company, **fields: Any) -> str:
 @dataclass
 class Lists:
     customer: str
-    shipper: str
-    consignee: str
+    shipper: dict[str, str]  # a stop's typed-in place
+    consignee: dict[str, str]
 
 
 def make_lists(company: Company, dispatcher: User | None, name: str = "Acme Foods") -> Lists:
-    """A customer (assigned to `dispatcher`) and two locations."""
+    """A customer (assigned to `dispatcher`) and two places for stops."""
     return Lists(
         customer=add(
             Customer, company, name=name, dispatcher_id=dispatcher.id if dispatcher else None
         ),  # fmt: skip
-        shipper=add(Location, company, name="Jebel Ali DC", city="Dubai", state="DU"),
-        consignee=add(Location, company, name="Mussafah WH", city="Abu Dhabi", state="AZ"),
+        shipper={"location_name": "Jebel Ali DC", "city": "Dubai", "state": "DU"},
+        consignee={"location_name": "Mussafah WH", "city": "Abu Dhabi", "state": "AZ"},
     )
 
 
@@ -62,8 +63,29 @@ def driver_and_truck(company: Company, **driver: Any) -> dict[str, str]:
     }
 
 
-def carrier(company: Company, **fields: Any) -> str:
-    return add(Carrier, company, **{"name": "Haul Co", **fields})
+def carrier_load(
+    client: TestClient,
+    company: Company,
+    lists: Lists,
+    carrier: dict[str, Any] | None = None,
+    booking: dict[str, Any] | None = None,
+    **fields: Any,
+) -> dict[str, Any]:
+    """A legacy load assigned to a carrier. The app no longer lets anyone assign carriers, so
+    this flips an ordinary load in the database; it keeps the carrier-side money and the rate
+    confirmation covered for loads booked before carriers were dropped."""
+    load = create_load(client, lists, **(booking or {}))
+    carrier_id = add(Carrier, company, **{"name": "Haul Co", **(carrier or {})})
+    with SessionLocal() as db:
+        row = db.get(Load, uuid.UUID(load["id"]))
+        assert row is not None
+        row.assignment_type, row.carrier_id = "carrier", uuid.UUID(carrier_id)
+        for key, value in fields.items():
+            setattr(row, key, value)
+        db.commit()
+    r = client.get(f"{API}/loads/{load['id']}")
+    data: dict[str, Any] = r.json()
+    return data
 
 
 def load_body(lists: Lists, **overrides: Any) -> dict[str, Any]:
@@ -75,8 +97,8 @@ def load_body(lists: Lists, **overrides: Any) -> dict[str, Any]:
         "cust_fsc_type": "percent",
         "cust_fsc_value": 1800,
         "stops": [
-            {"stop_type": "pickup", "location_id": lists.shipper, "date": "2026-11-20"},
-            {"stop_type": "delivery", "location_id": lists.consignee, "date": "2026-11-22"},
+            {"stop_type": "pickup", **lists.shipper, "date": "2026-11-20"},
+            {"stop_type": "delivery", **lists.consignee, "date": "2026-11-22"},
         ],
         "charges": [{"side": "customer", "description": "Lumper", "amount_cents": 10_000}],
     }
@@ -84,12 +106,8 @@ def load_body(lists: Lists, **overrides: Any) -> dict[str, Any]:
     return body
 
 
-def create_load(
-    client: TestClient, lists: Lists, pending: bool = False, **overrides: Any
-) -> dict[str, Any]:
-    r = client.post(
-        f"{API}/loads" + ("?pending=true" if pending else ""), json=load_body(lists, **overrides)
-    )
+def create_load(client: TestClient, lists: Lists, **overrides: Any) -> dict[str, Any]:
+    r = client.post(f"{API}/loads", json=load_body(lists, **overrides))
     assert r.status_code == 201, r.text
     data: dict[str, Any] = r.json()
     return data

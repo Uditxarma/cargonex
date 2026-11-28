@@ -52,9 +52,6 @@ export const getAccountsSummary = () =>
 export const createInvoice = (loadIds: string[]) =>
   api<Invoice>('/invoices', { method: 'POST', body: { load_ids: loadIds } })
 
-export const voidInvoice = (id: string) =>
-  api<Invoice>(`/invoices/${id}/void`, { method: 'POST' })
-
 export type InvoiceAction = 'sent' | 'unsent' | 'paid' | 'unpaid'
 
 export const markInvoice = (id: string, action: InvoiceAction) =>

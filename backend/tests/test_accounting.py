@@ -76,20 +76,15 @@ def test_full_invoice_workflow(client: TestClient) -> None:
     assert len(_tab(client, "paid")) == 2
     summary = client.get(f"{ACC}/summary").json()
     assert summary["paid"] == {"count": 2, "total_cents": 2_480_000}
-    assert client.post(f"{API}/invoices/{inv['id']}/void").status_code == 409  # paid
     assert client.post(f"{API}/invoices/{inv['id']}/unpaid").json()["status"] == "open"
 
 
-def test_emailing_an_invoice_marks_it_sent(client: TestClient) -> None:
+def test_invoices_cannot_be_emailed_or_voided_by_hand(client: TestClient) -> None:
     _, _, loads = _handed_over(client)
     inv = client.post(f"{API}/invoices", json={"load_ids": [loads[0]["id"]]}).json()
-    r = client.post(f"{API}/invoices/{inv['id']}/email",
-                    json={"to": ["ap@acme.test"], "message": "Please pay."})  # fmt: skip
-    assert r.status_code == 200, r.text
-    assert r.json()["sent"] is False  # SMTP not configured in tests: logged only
-    assert r.json()["invoice"]["sent_at"]
-    events = client.get(f"{API}/loads/{loads[0]['id']}/events").json()
-    assert any("ap@acme.test" in (e["note"] or "") for e in events)
+    for action in ("email", "void"):  # reopening the load is the way to void an invoice
+        r = client.post(f"{API}/invoices/{inv['id']}/{action}", json={"to": ["ap@acme.test"]})
+        assert r.status_code in (404, 405, 422), action
 
 
 def test_one_customer_per_invoice(client: TestClient) -> None:
@@ -101,17 +96,6 @@ def test_one_customer_per_invoice(client: TestClient) -> None:
     login(client, "acc@x.com")
     r = client.post(f"{API}/invoices", json={"load_ids": [loads[0]["id"], second["id"]]})
     assert r.status_code == 400
-
-
-def test_void_puts_loads_back_in_the_queue(client: TestClient) -> None:
-    _, _, loads = _handed_over(client)
-    inv = client.post(f"{API}/invoices", json={"load_ids": [loads[0]["id"]]}).json()
-    r = client.post(f"{API}/invoices/{inv['id']}/void")
-    assert r.status_code == 200 and r.json()["status"] == "void"
-    assert [x["load_id"] for x in _tab(client, "to_invoice")] == [loads[0]["id"]]
-    # Numbers are never reused.
-    again = client.post(f"{API}/invoices", json={"load_ids": [loads[0]["id"]]}).json()
-    assert again["invoice_number"] == 5002
 
 
 def test_reopen_sends_the_load_back_to_its_dispatcher(client: TestClient) -> None:

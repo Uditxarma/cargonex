@@ -36,7 +36,6 @@ function useFilters() {
     to: get('to'),
     customer_id: get('customer_id'),
     driver_id: get('driver_id'),
-    carrier_id: get('carrier_id'),
     invoice_status: get('invoice_status') as LoadFilters['invoice_status'],
     sort: get('sort') ?? '-load_number',
     page: Number(get('page') ?? 1),
@@ -198,15 +197,6 @@ export function SearchPage() {
               onChange={(id) => set({ driver_id: id })}
             />
           </Labeled>
-          <Labeled label="Carrier">
-            <EntityPicker
-              list="carriers"
-              ariaLabel="Carrier"
-              placeholder="Any carrier"
-              value={filters.carrier_id ?? null}
-              onChange={(id) => set({ carrier_id: id })}
-            />
-          </Labeled>
         </div>
         <div
           className="flex flex-wrap items-center gap-1.5"
@@ -273,7 +263,7 @@ export function SearchPage() {
                   <th>Lane</th>
                   {sortHeader('pickup_date', 'Pickup')}
                   {sortHeader('delivery_date', 'Delivery')}
-                  <th>Driver / carrier</th>
+                  <th>Driver</th>
                   <th className="text-right">Total</th>
                   <th className="text-right">Margin</th>
                   <th>Invoice</th>

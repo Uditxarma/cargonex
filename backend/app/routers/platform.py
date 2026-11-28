@@ -1,4 +1,5 @@
-"""Super admin (CARGONEX owner): client companies, their subscriptions and every user.
+"""Super admin (CARGONEX owner): client companies, their subscriptions and a read-only view of
+every user (deactivating users and resetting passwords is the client admin's job).
 
 To work inside one company's data, the super admin "opens" it: the frontend then sends the
 X-Company-Id header and every company endpoint answers as if they were that company's admin.
@@ -66,8 +67,6 @@ class CompanyOut(BaseModel):
     city: str | None
     country: str
     billing_status: str  # manual | pending | active | past_due | canceled
-    stripe_customer_id: str | None
-    stripe_subscription_id: str | None
     # filled in by _out
     status: str = "active"  # active | unpaid | suspended
     active_users: int = 0
@@ -203,51 +202,4 @@ def list_all_users(
         row = PlatformUserOut.model_validate(u)
         row.company_name = u.company.name if u.company else None
         out.append(row)
-    return out
-
-
-class PlatformUserUpdate(BaseModel):
-    is_active: bool
-
-
-@router.patch("/users/{user_id}", response_model=PlatformUserOut)
-def set_user_active(
-    user_id: uuid.UUID,
-    body: PlatformUserUpdate,
-    request: Request,
-    me: User = Depends(require_super_admin),
-    db: Session = Depends(get_db),
-) -> PlatformUserOut:
-    user = db.get(User, user_id)
-    if user is None:
-        raise HTTPException(status.HTTP_404_NOT_FOUND, "That user was not found.")
-    if user.id == me.id:
-        raise HTTPException(status.HTTP_400_BAD_REQUEST, "You cannot deactivate yourself.")
-    if user.is_active != body.is_active:
-        user.is_active = body.is_active
-        if not body.is_active:
-            revoke_all_refresh_tokens(db, user.id)
-        log_audit(db, request, "user_changed", actor_id=me.id, company_id=user.company_id,
-                  entity_id=user.id, details={"is_active": body.is_active})  # fmt: skip
-        db.commit()
-    out = PlatformUserOut.model_validate(user)
-    out.company_name = user.company.name if user.company else None
-    return out
-
-
-@router.post("/users/{user_id}/reset-password", response_model=UserWithPassword)
-def reset_any_password(
-    user_id: uuid.UUID,
-    request: Request,
-    me: User = Depends(require_super_admin),
-    db: Session = Depends(get_db),
-) -> UserWithPassword:
-    user = db.get(User, user_id)
-    if user is None:
-        raise HTTPException(status.HTTP_404_NOT_FOUND, "That user was not found.")
-    out = with_temp_password(db, user)
-    revoke_all_refresh_tokens(db, user.id)
-    log_audit(db, request, "password_reset", actor_id=me.id, company_id=user.company_id,
-              entity_id=user.id)  # fmt: skip
-    db.commit()
     return out

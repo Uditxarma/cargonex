@@ -3,7 +3,6 @@
 import uuid
 from typing import Any
 
-import pytest
 from fastapi.testclient import TestClient
 
 from app.db import SessionLocal
@@ -11,7 +10,7 @@ from app.models.company import Company
 from app.models.load import Load
 from app.services import documents
 from tests.conftest import login, make_company, make_user, requires_pdf
-from tests.factories import API, Lists, carrier, driver_and_truck, load_body, make_lists
+from tests.factories import API, Lists, carrier_load, driver_and_truck, load_body, make_lists
 
 # rate, P/D, 18% FSC, total
 CUSTOMER_AMOUNTS = ["AED 9,876.54", "AED 98.76", "AED 1,777.78", "AED 11,753.08"]
@@ -50,11 +49,16 @@ def _setup(client: TestClient) -> tuple[Company, str, str]:
     dispatcher = make_user("d@x.com", "dispatcher", company=company)
     lists = make_lists(company, dispatcher)
     login(client, "d@x.com")
-    carrier_id = carrier(company, name="Fast Lane LLC", email="ops@fastlane.test")
-    carrier_load = _load(client, lists, assignment_type="carrier", carrier_id=carrier_id)
+    legacy = carrier_load(
+        client, company, lists, {"name": "Fast Lane LLC"},
+        {"cust_rate_cents": 987_654, "cust_pd_cents": 9_876, "cust_fsc_type": "percent",
+         "cust_fsc_value": 1800, "charges": [], "loaded_miles": 917},
+        carr_rate_cents=432_109, carr_pd_cents=4_321,
+    )  # fmt: skip
+    carrier_id = legacy["id"]
     driver = driver_and_truck(company, default_pay_type="per_mile", default_pay_rate=DRIVER_RATE)
     driver_load = _load(client, lists, **driver)
-    return company, carrier_load, driver_load
+    return company, carrier_id, driver_load
 
 
 def test_each_document_hides_the_other_sides_money(client: TestClient) -> None:
@@ -84,24 +88,11 @@ def test_wrong_document_for_assignment_is_400(client: TestClient) -> None:
     assert client.get(f"{API}/loads/{driver_load}/documents/ratecon.pdf").status_code == 400
 
 
-def test_email_without_smtp_is_logged(client: TestClient, monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setattr("app.routers.documents.to_pdf", lambda html: b"%PDF-test")
+def test_documents_cannot_be_emailed_from_the_app(client: TestClient) -> None:
     _, carrier_load, _ = _setup(client)
-    r = client.post(
-        f"{API}/loads/{carrier_load}/documents/ratecon/email",
-        json={"to": ["ops@fastlane.test"], "message": "Please sign and return."},
-    )
-    assert r.status_code == 200, r.text
-    assert r.json()["sent"] is False
-    events = client.get(f"{API}/loads/{carrier_load}/events").json()
-    sent = next(e for e in events if e["event_type"] == "email_sent")
-    assert "ops@fastlane.test" in sent["note"] and "SMTP not configured" in sent["note"]
-    bad = client.post(f"{API}/loads/{carrier_load}/documents/ratecon/email", json={"to": []})
-    assert bad.status_code == 422
-    # Invoices go out from the Accounts portal, not from dispatch.
-    r = client.post(f"{API}/loads/{carrier_load}/documents/invoice/email",
-                    json={"to": ["ap@acme.test"]})  # fmt: skip
-    assert r.status_code == 403
+    r = client.post(f"{API}/loads/{carrier_load}/documents/ratecon/email",
+                    json={"to": ["ops@fastlane.test"]})  # fmt: skip
+    assert r.status_code in (404, 405)
 
 
 @requires_pdf

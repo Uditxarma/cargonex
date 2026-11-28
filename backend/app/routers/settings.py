@@ -74,15 +74,11 @@ class SettingsOut(BaseModel):
     driver_sheet_note: str | None
     bol_note: str | None
     invoice_note: str | None
-    maps_enabled: bool = False
 
 
 def _out(company: Company) -> SettingsOut:
-    from app.config import settings as env
-
     out = SettingsOut.model_validate(company)
     out.has_logo = bool(company.logo_file_key)
-    out.maps_enabled = bool(env.google_maps_api_key)
     return out
 
 

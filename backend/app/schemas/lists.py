@@ -1,4 +1,4 @@
-"""Input and output shapes for the six master lists. One In model per list, used by POST, PATCH
+"""Input and output shapes for the four master lists. One In model per list, used by POST, PATCH
 (merged over the stored row) and CSV import, so the three can never disagree."""
 
 import uuid
@@ -59,15 +59,6 @@ class CustomerIn(_In, _Address):
     notes: Text = None
 
 
-class LocationIn(_In, _Address):
-    name: Req
-    contact_name: Opt = None
-    phone: Opt = None
-    hours: Opt = None
-    appointment_required: bool = False
-    notes: Text = None
-
-
 class DriverIn(_In):
     first_name: Req
     last_name: Req
@@ -83,6 +74,7 @@ class DriverIn(_In):
 
 class TruckIn(_In):
     unit_number: Req
+    truck_type: Opt = None
     make: Opt = None
     model: Opt = None
     year: Annotated[
@@ -104,25 +96,8 @@ class TrailerIn(_In):
     inspection_expiry: OptDate = None
 
 
-class CarrierIn(_In, _Address):
-    name: Req
-    contact_name: Opt = None
-    phone: Opt = None
-    email: Opt = None
-    mc_number: Opt = None
-    dot_number: Opt = None
-    tax_id: Opt = None
-    payment_terms_days: Annotated[int, Field(ge=0, le=365)] = 30
-    insurance_provider: Opt = None
-    insurance_expiry: OptDate = None
-
-
 class CustomerOut(CustomerIn, _Out):
     dispatcher_name: str | None = None
-
-
-class LocationOut(LocationIn, _Out):
-    pass
 
 
 class DriverOut(DriverIn, _Out):
@@ -134,10 +109,6 @@ class TruckOut(TruckIn, _Out):
 
 
 class TrailerOut(TrailerIn, _Out):
-    pass
-
-
-class CarrierOut(CarrierIn, _Out):
     pass
 
 

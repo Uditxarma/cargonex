@@ -8,7 +8,7 @@ import { navFor } from '../lib/nav'
 
 export function AppShell() {
   // RequireRole renders this only when signed in
-  const { user, role, isSuper, companyName, unpaid } = useAccess()
+  const { user, role, isSuper, companyName } = useAccess()
   const queryClient = useQueryClient()
   const navigate = useNavigate()
   const signOut = useMutation({
@@ -41,7 +41,7 @@ export function AppShell() {
           {companyName ?? 'Platform'}
         </p>
         <nav className="flex-1 overflow-y-auto px-3 pb-4" aria-label="Main">
-          {navFor(role, isSuper, unpaid).map((group, i) => (
+          {navFor(role, isSuper).map((group, i) => (
             <div key={group.section ?? i} className="mb-4">
               {group.section && (
                 <p className="px-2 pb-1 text-[11px] font-semibold tracking-wider text-slate-500 uppercase">

@@ -1,7 +1,8 @@
-"""A company's own users (Admin, Dispatcher, Accounts), managed by its admin.
+"""A company's own users: its single Admin plus Dispatchers and Accounts staff, managed by that
+admin. The admin is created with the company and there is never a second one.
 
-The super admin reaches the same endpoints after opening a company, and manages companies
-themselves in routers/platform.py.
+The super admin can open a company and read its users, but only the client admin may
+deactivate a user or reset a password. Companies themselves are managed in routers/platform.py.
 """
 
 import secrets
@@ -56,6 +57,15 @@ def check_seat(db: Session, company: Company) -> None:
         )
 
 
+def admin_only(ctx: Ctx) -> None:
+    """Deactivating users and resetting passwords belongs to the client admin."""
+    if ctx.user.role == "super_admin":
+        raise HTTPException(
+            status.HTTP_403_FORBIDDEN,
+            "Only the company's admin can do this. The super admin can only view users.",
+        )
+
+
 def email_taken(db: Session, email: str) -> None:
     if db.scalar(select(User.id).where(User.email == email)):
         raise HTTPException(status.HTTP_409_CONFLICT, "A user with this email already exists.")
@@ -102,11 +112,12 @@ def update_user(
     user = get_owned(db, User, user_id, ctx, "user")
     changes = {k: v for k, v in body.model_dump(exclude_unset=True).items()
                if v is not None and getattr(user, k) != v}  # fmt: skip
-    # Stops the only admin from locking everyone out of user management.
-    if user.id == ctx.user.id and (
-        changes.get("role", "admin") != "admin" or "is_active" in changes
-    ):
-        raise HTTPException(status.HTTP_400_BAD_REQUEST, "You cannot demote or deactivate yourself")
+    if user.role == "admin" and changes:
+        raise HTTPException(
+            status.HTTP_400_BAD_REQUEST, "The company admin cannot be changed or deactivated."
+        )
+    if "is_active" in changes:
+        admin_only(ctx)
     if not changes:
         return user
     if changes.get("is_active") is True:
@@ -130,6 +141,7 @@ def reset_password(
     ctx: Ctx = Depends(ADMIN),
     db: Session = Depends(get_db),
 ) -> UserWithPassword:
+    admin_only(ctx)
     user = get_owned(db, User, user_id, ctx, "user")
     out = with_temp_password(db, user)
     revoke_all_refresh_tokens(db, user.id)

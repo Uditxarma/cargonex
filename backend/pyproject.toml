@@ -16,7 +16,6 @@ dependencies = [
     "jinja2>=3.1",
     "weasyprint>=65",
     "boto3>=1.35",
-    "stripe>=12",  # subscriptions (AED 350/month)
 ]
 
 [project.optional-dependencies]

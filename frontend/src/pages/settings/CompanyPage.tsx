@@ -193,30 +193,12 @@ function CompanyForm({ initial }: { initial: CompanySettings }) {
         </Field>
       </Section>
 
-      <Section title="Carrier rules">
-        <label className="col-span-2 flex items-start gap-2 text-sm text-slate-700">
-          <input
-            type="checkbox"
-            className="mt-0.5"
-            checked={v.require_carrier_insurance}
-            onChange={(e) => set('require_carrier_insurance', e.target.checked)}
-          />
-          <span>
-            Block assigning a carrier whose insurance has expired
-            <span className="block text-xs text-slate-500">
-              When off, dispatchers only see a warning.
-            </span>
-          </span>
-        </label>
-      </Section>
-
       <Section
         title="Document footer notes"
         hint="Printed at the bottom of each document."
       >
         {(
           [
-            ['ratecon_note', 'Rate confirmation (terms for carriers)'],
             ['driver_sheet_note', 'Driver load sheet'],
             ['bol_note', 'Bill of lading'],
             [

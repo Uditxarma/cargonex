@@ -32,8 +32,6 @@ export function useAccess(): {
   role: Role
   isSuper: boolean
   companyName: string | null
-  /** The admin of an unpaid company: everything but Billing is closed. */
-  unpaid: boolean
 } {
   const user = useMe().data!
   const scope = useCompanyScope()
@@ -43,6 +41,5 @@ export function useAccess(): {
     role: isSuper && scope ? 'admin' : user.role,
     isSuper,
     companyName: isSuper ? (scope?.name ?? null) : (user.company?.name ?? null),
-    unpaid: !isSuper && user.company?.access === 'unpaid',
   }
 }

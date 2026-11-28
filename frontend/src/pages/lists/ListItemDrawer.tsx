@@ -199,6 +199,7 @@ function FieldInput({
         value={text}
         onChange={(e) => onChange(e.target.value)}
       >
+        {!field.required && <option value="">—</option>}
         {field.options?.map(([v, label]) => (
           <option key={v} value={v}>
             {label}

@@ -1,4 +1,4 @@
-"""Loads: create (active or pending), edit with optimistic locking, status moves, duplicate,
+"""Loads: create, edit with optimistic locking, status moves, duplicate,
 check calls, warnings, board/summary listing and CSV export.
 
 Who sees what (see visible()):
@@ -10,26 +10,20 @@ Who sees what (see visible()):
 
 import csv
 import io
-import itertools
-import json
-import urllib.request
 import uuid
 from collections import defaultdict
 from datetime import UTC, date, datetime
 from typing import Any, Literal
-from urllib.parse import urlencode
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request, status
 from fastapi.responses import Response
-from pydantic import BaseModel
 from sqlalchemy import Select, func, or_, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
-from app.config import settings as env
 from app.db import get_db
 from app.models.accounting import Invoice
-from app.models.lists import Carrier, Customer, Driver, Location, Trailer, Truck
+from app.models.lists import Customer, Driver, Location, Trailer, Truck
 from app.models.load import Load, LoadCharge, LoadEvent, Stop
 from app.models.user import User
 from app.schemas.loads import (
@@ -43,6 +37,7 @@ from app.schemas.loads import (
     Place,
     Ref,
     StatusIn,
+    StopIn,
     StopOut,
     Warning,
 )
@@ -160,6 +155,8 @@ def add_event(db: Session, load: Load, user: User | None, event_type: str, **fie
 def _check_refs(db: Session, ctx: Ctx, body: LoadIn) -> None:
     """Every record the load points at must belong to this company. A dispatcher may only
     book loads for the customers the admin assigned to them."""
+    if body.assignment_type == "carrier":
+        raise HTTPException(status.HTTP_400_BAD_REQUEST, "Carriers are not used. Assign a driver.")
     customer = get_owned(db, Customer, body.customer_id, ctx, "customer")
     if ctx.role == "dispatcher" and customer.dispatcher_id != ctx.user.id:
         raise HTTPException(
@@ -168,24 +165,47 @@ def _check_refs(db: Session, ctx: Ctx, body: LoadIn) -> None:
         )
     refs: list[tuple[Any, uuid.UUID | None, str]] = [
         (Driver, body.driver_id, "driver"), (Truck, body.truck_id, "truck"),
-        (Trailer, body.trailer_id, "trailer"), (Carrier, body.carrier_id, "carrier"),
-        *((Location, s.location_id, "location") for s in body.stops),
+        (Trailer, body.trailer_id, "trailer"),
     ]  # fmt: skip
     for model, row_id, what in refs:
         if row_id is not None:
             get_owned(db, model, row_id, ctx, what)
 
 
+def _place(db: Session, company_id: uuid.UUID, stop: StopIn) -> Location:
+    """The company's Location row for a typed-in stop place; created on first use."""
+    match = select(Location).where(
+        Location.company_id == company_id,
+        func.lower(Location.name) == stop.location_name.lower(),
+        func.coalesce(func.lower(Location.address1), "") == (stop.address or "").lower(),
+        func.coalesce(func.lower(Location.city), "") == (stop.city or "").lower(),
+        func.coalesce(func.lower(Location.state), "") == (stop.state or "").lower(),
+    )
+    if found := db.scalars(match).first():
+        return found
+    place = Location(company_id=company_id, name=stop.location_name, address1=stop.address,
+                     city=stop.city, state=stop.state)  # fmt: skip
+    db.add(place)
+    db.flush()
+    return place
+
+
 def _apply(db: Session, load: Load, body: LoadIn) -> None:
     """Copy the form onto the load and replace its stops and charges."""
     for key, value in body.model_dump(exclude={"stops", "charges"}).items():
         setattr(load, key, value)
+    load.carrier_id = None
     # Keep only the side that is in use, so money and documents never mix them up.
     if body.assignment_type != "driver":
         load.driver_id = load.truck_id = load.trailer_id = None
-    if body.assignment_type != "carrier":
-        load.carrier_id = None
-    load.stops = [Stop(sequence=i + 1, **s.model_dump()) for i, s in enumerate(body.stops)]
+    load.stops = [
+        Stop(
+            sequence=i + 1,
+            location_id=_place(db, load.company_id, s).id,
+            **s.model_dump(exclude={"location_name", "address", "city", "state"}),
+        )
+        for i, s in enumerate(body.stops)
+    ]
     load.charges = [LoadCharge(**c.model_dump()) for c in body.charges]
 
 
@@ -202,11 +222,11 @@ def _validate(db: Session, ctx: Ctx, load: Load) -> None:
     ):
         raise HTTPException(
             status.HTTP_409_CONFLICT,
-            f"A load at {LABELS[load.status]} needs a driver and truck, or a carrier.",
+            f"A load at {LABELS[load.status]} needs a driver and truck.",
         )
     blocks = [
         w.message
-        for w in assignment_warnings(db, ctx, carrier_id=load.carrier_id, exclude_load_id=load.id)
+        for w in assignment_warnings(db, ctx, exclude_load_id=load.id)
         if w.level == "block"
     ]
     if blocks:
@@ -256,7 +276,6 @@ def _filtered(
     date_to: date | None,
     customer_id: uuid.UUID | None,
     driver_id: uuid.UUID | None,
-    carrier_id: uuid.UUID | None,
     invoice_status: str | None,
     q: str | None,
 ) -> Select[tuple[Load]]:
@@ -278,8 +297,6 @@ def _filtered(
         query = query.where(Load.customer_id == customer_id)
     if driver_id:
         query = query.where(Load.driver_id == driver_id)
-    if carrier_id:
-        query = query.where(Load.carrier_id == carrier_id)
     if invoice_status == "none":
         query = query.where(Load.invoice_id.is_(None))
     elif invoice_status in ("open", "paid", "void"):
@@ -353,14 +370,13 @@ class Filters:
         date_to: date | None = Query(None, alias="to"),
         customer_id: uuid.UUID | None = None,
         driver_id: uuid.UUID | None = None,
-        carrier_id: uuid.UUID | None = None,
         invoice_status: str | None = None,
         q: str | None = None,
         sort: str = "-load_number",
     ) -> None:
         statuses = [s for v in status_in for s in v.split(",") if s]
         self.args = (group, statuses, date_field, date_from, date_to,
-                     customer_id, driver_id, carrier_id, invoice_status, q)  # fmt: skip
+                     customer_id, driver_id, invoice_status, q)  # fmt: skip
         self.sort = sort
 
     def query(self, ctx: Ctx) -> Select[tuple[Load]]:
@@ -396,7 +412,7 @@ def export_csv(
     writer = csv.writer(out)
     writer.writerow([
         "load_number", "status", "customer", "customer_ref", "origin", "destination",
-        "pickup_date", "delivery_date", "driver_or_carrier", "truck",
+        "pickup_date", "delivery_date", "driver", "truck",
         "customer_total", "margin", "invoice_number", "invoice_status",
     ])  # fmt: skip
     for r in _rows(db, loads, ctx.role):
@@ -405,7 +421,7 @@ def export_csv(
             f"{r.origin.city}, {r.origin.state}" if r.origin else "",
             f"{r.destination.city}, {r.destination.state}" if r.destination else "",
             r.pickup_date or "", r.delivery_date or "",
-            (r.driver or r.carrier).name if (r.driver or r.carrier) else "",  # type: ignore[union-attr]
+            r.driver.name if r.driver else "",
             r.truck_unit or "", f"{r.customer_total_cents / 100:.2f}",
             f"{r.margin_cents / 100:.2f}", r.invoice_number or "", r.invoice_status or "",
         ])  # fmt: skip
@@ -416,49 +432,11 @@ def export_csv(
     )
 
 
-class MilesIn(BaseModel):
-    location_ids: list[uuid.UUID]
-
-
-@router.post("/miles")
-def calculate_miles(
-    body: MilesIn, ctx: Ctx = Depends(DISPATCH), db: Session = Depends(get_db)
-) -> dict[str, int]:
-    """Loaded miles across the stops in order, from Google's Distance Matrix API."""
-    key = env.google_maps_api_key
-    if not key:
-        raise HTTPException(404, "Mileage lookup is not configured.")
-    if len(body.location_ids) < 2:
-        raise HTTPException(400, "Add at least two stops with locations.")
-    addresses = []
-    for location_id in body.location_ids[:25]:
-        loc = db.get(Location, location_id)
-        if loc is None or loc.company_id != ctx.company_id:
-            raise HTTPException(400, "One of the stop locations no longer exists.")
-        parts = [loc.address1, loc.city, loc.state, loc.postal_code, loc.country]
-        addresses.append(", ".join(p for p in parts if p))
-    meters = 0
-    for origin, destination in itertools.pairwise(addresses):
-        query = urlencode({"origins": origin, "destinations": destination,
-                           "units": "imperial", "key": key})  # fmt: skip
-        url = f"https://maps.googleapis.com/maps/api/distancematrix/json?{query}"
-        try:
-            with urllib.request.urlopen(url, timeout=10) as r:  # noqa: S310 - fixed https host
-                element = json.load(r)["rows"][0]["elements"][0]
-        except (OSError, KeyError, IndexError, ValueError):
-            raise HTTPException(502, "Could not reach Google Maps. Enter miles by hand.") from None
-        if element.get("status") != "OK":
-            raise HTTPException(400, f"Google could not route {origin} → {destination}.")
-        meters += element["distance"]["value"]
-    return {"miles": round(meters / 1609.344)}
-
-
 @router.get("/warnings", response_model=list[Warning])
 def warnings_for_selection(
     driver_id: uuid.UUID | None = None,
     truck_id: uuid.UUID | None = None,
     trailer_id: uuid.UUID | None = None,
-    carrier_id: uuid.UUID | None = None,
     load_id: uuid.UUID | None = None,
     ctx: Ctx = Depends(DISPATCH),
     db: Session = Depends(get_db),
@@ -466,7 +444,7 @@ def warnings_for_selection(
     """For the load form, before the selection is saved."""
     return assignment_warnings(
         db, ctx, driver_id=driver_id, truck_id=truck_id, trailer_id=trailer_id,
-        carrier_id=carrier_id, exclude_load_id=load_id,
+        exclude_load_id=load_id,
     )  # fmt: skip
 
 
@@ -477,19 +455,17 @@ def warnings_for_selection(
 def create_load(
     body: LoadIn,
     request: Request,
-    pending: bool = False,
     ctx: Ctx = Depends(DISPATCH),
     db: Session = Depends(get_db),
 ) -> LoadOut:
     _check_refs(db, ctx, body)
-    load = Load(status="pending" if pending else "open", version=1, company_id=ctx.company_id,
+    load = Load(status="open", version=1, company_id=ctx.company_id,
                 dispatcher_id=ctx.user.id)  # fmt: skip
     _apply(db, load, body)
     db.add(load)
     db.flush()
     _validate(db, ctx, load)
-    if not pending:
-        load.load_number = next_load_number(db, ctx.company_id)
+    load.load_number = next_load_number(db, ctx.company_id)
     add_event(db, load, ctx.user, "status_change", to_status=load.status, note="Load created")
     log_audit(db, request, "load_created", actor_id=ctx.user.id, company_id=ctx.company_id,
               entity_type="load", entity_id=load.id,
@@ -588,12 +564,14 @@ def duplicate_load(
         **{c: getattr(src, c) for c in LoadIn.model_fields if c not in ("stops", "charges")},
         "assignment_type": "none", "driver_id": None, "truck_id": None, "trailer_id": None,
         "carrier_id": None,
-        "stops": [{**{k: getattr(s, k) for k in ("stop_type", "location_id", "time_from",
-                   "time_to", "commodity", "pieces", "weight_lbs", "notes")}} for s in src.stops],
+        "stops": [{**{k: getattr(s, k) for k in ("stop_type", "time_from", "time_to",
+                   "commodity", "pieces", "weight_lbs", "notes")},
+                   "location_name": s.location.name, "address": s.location.address1,
+                   "city": s.location.city, "state": s.location.state} for s in src.stops],
         "charges": [{"side": c.side, "description": c.description,
                      "amount_cents": c.amount_cents} for c in src.charges],
     })  # fmt: skip
-    return create_load(body, request, pending=src.status == "pending", ctx=ctx, db=db)
+    return create_load(body, request, ctx=ctx, db=db)
 
 
 # ---- Events (history and check calls) -----------------------------------------------------
@@ -636,5 +614,5 @@ def load_warnings(
     load = get_load(db, load_id, ctx)
     return assignment_warnings(
         db, ctx, driver_id=load.driver_id, truck_id=load.truck_id, trailer_id=load.trailer_id,
-        carrier_id=load.carrier_id, exclude_load_id=load.id,
+        exclude_load_id=load.id,
     )  # fmt: skip

@@ -6,7 +6,6 @@ import {
   Ban,
   MapPin,
   Plus,
-  Route as RouteIcon,
   Trash2,
 } from 'lucide-react'
 import {
@@ -16,17 +15,11 @@ import {
   useMemo,
   useState,
 } from 'react'
-import {
-  useBlocker,
-  useNavigate,
-  useParams,
-  useSearchParams,
-} from 'react-router-dom'
+import { useBlocker, useNavigate, useParams } from 'react-router-dom'
 import { ApiError } from '../../api/client'
 import { type Driver, getItem, type ListName } from '../../api/lists'
 import {
   assignmentWarnings,
-  calculateMiles,
   type ChargeIn,
   createLoad,
   getLoad,
@@ -35,7 +28,6 @@ import {
   type StopIn,
   updateLoad,
 } from '../../api/loads'
-import { getSettings } from '../../api/settings'
 import { useAccess } from '../../auth/useMe'
 import { EntityPicker } from '../../components/EntityPicker'
 import {
@@ -57,6 +49,7 @@ import {
   sideTotal,
 } from '../../lib/money'
 import { toast } from '../../lib/toast'
+import { TRUCK_TYPES } from '../../lib/truckTypes'
 import { ListItemDrawer } from '../lists/ListItemDrawer'
 
 // Client-side keys so React can track stops and charges while they are reordered.
@@ -69,19 +62,13 @@ type Form = Omit<LoadIn, 'stops' | 'charges'> & {
 let nextKey = 0
 const key = () => `k${nextKey++}`
 
-const EQUIPMENT = [
-  'Dry Van',
-  'Reefer',
-  'Flatbed',
-  'Step Deck',
-  'Power Only',
-  'Box Truck',
-]
-
 const blankStop = (stop_type: StopIn['stop_type']): Keyed<StopIn> => ({
   key: key(),
   stop_type,
-  location_id: '',
+  location_name: '',
+  address: null,
+  city: null,
+  state: null,
   date: null,
   time_from: null,
   time_to: null,
@@ -135,7 +122,10 @@ function fromLoad(load: Load): Form {
     stops: stops.map((s) => ({
       key: key(),
       stop_type: s.stop_type,
-      location_id: s.location_id,
+      location_name: s.location_name,
+      address: s.address,
+      city: s.city,
+      state: s.state,
       date: s.date,
       time_from: s.time_from?.slice(0, 5) ?? null,
       time_to: s.time_to?.slice(0, 5) ?? null,
@@ -167,24 +157,17 @@ export function LoadFormPage() {
     queryFn: () => getLoad(id!),
     enabled: !!id,
   })
-  const [params] = useSearchParams()
 
-  if (!id) return <LoadForm pending={params.get('pending') === '1'} />
+  if (!id) return <LoadForm />
   return (
     <QueryState query={existing}>
-      {(load) => (
-        <LoadForm
-          key={load.version}
-          load={load}
-          pending={load.status === 'pending'}
-        />
-      )}
+      {(load) => <LoadForm key={load.version} load={load} />}
     </QueryState>
   )
 }
 
-function LoadForm({ load, pending }: { load?: Load; pending: boolean }) {
-  // Dispatchers add locations only; customers and carriers come from the admin.
+function LoadForm({ load }: { load?: Load }) {
+  // Customers come from the admin; stop places are typed in.
   const isAdmin = useAccess().role === 'admin'
   const navigate = useNavigate()
   const queryClient = useQueryClient()
@@ -192,11 +175,8 @@ function LoadForm({ load, pending }: { load?: Load; pending: boolean }) {
     () =>
       load
         ? fromLoad(load)
-        : {
-            ...EMPTY,
-            stops: pending ? [] : [blankStop('pickup'), blankStop('delivery')],
-          },
-    [load, pending],
+        : { ...EMPTY, stops: [blankStop('pickup'), blankStop('delivery')] },
+    [load],
   )
   const [form, setForm] = useState<Form>(initial)
   const [dirty, setDirty] = useState(false)
@@ -205,7 +185,6 @@ function LoadForm({ load, pending }: { load?: Load; pending: boolean }) {
     name: string
     onSaved: (id: string) => void
   } | null>(null)
-  const settings = useQuery({ queryKey: ['settings'], queryFn: getSettings })
 
   const set = (patch: Partial<Form>) => {
     setForm((f) => ({ ...f, ...patch }))
@@ -225,15 +204,6 @@ function LoadForm({ load, pending }: { load?: Load; pending: boolean }) {
     form.cust_fsc_type,
     form.cust_fsc_value,
     other('customer'),
-  )
-  const carrier = sideTotal(
-    form.carr_rate_type,
-    form.carr_rate_cents,
-    form.loaded_miles,
-    form.carr_pd_cents,
-    form.carr_fsc_type,
-    form.carr_fsc_value,
-    other('carrier'),
   )
   const driver = useQuery({
     queryKey: ['drivers', 'one', form.driver_id],
@@ -259,12 +229,7 @@ function LoadForm({ load, pending }: { load?: Load; pending: boolean }) {
         form.driver_hours ? Number(form.driver_hours) : null,
       )
     : 0
-  const cost =
-    form.assignment_type === 'carrier'
-      ? carrier.total
-      : form.assignment_type === 'driver'
-        ? driverPay
-        : 0
+  const cost = form.assignment_type === 'driver' ? driverPay : 0
   const m = margin(customer.total, cost)
 
   // --- Warnings for the current selection ---------------------------------------------------
@@ -272,7 +237,6 @@ function LoadForm({ load, pending }: { load?: Load; pending: boolean }) {
     driver_id: form.assignment_type === 'driver' ? form.driver_id : null,
     truck_id: form.assignment_type === 'driver' ? form.truck_id : null,
     trailer_id: form.assignment_type === 'driver' ? form.trailer_id : null,
-    carrier_id: form.assignment_type === 'carrier' ? form.carrier_id : null,
     load_id: load?.id ?? null,
   }
   const warnings = useQuery({
@@ -287,15 +251,13 @@ function LoadForm({ load, pending }: { load?: Load; pending: boolean }) {
     mutationFn: () =>
       load
         ? updateLoad(load.id, { ...toBody(form), version: load.version })
-        : createLoad(toBody(form), pending),
+        : createLoad(toBody(form)),
     onSuccess: (saved) => {
       setDirty(false)
       queryClient.invalidateQueries({ queryKey: ['loads'] })
       queryClient.setQueryData(['load', saved.id], saved)
       toast(
-        saved.load_number
-          ? `Load #${saved.load_number} saved.`
-          : 'Pending load saved (no number until it is opened).',
+        saved.load_number ? `Load #${saved.load_number} saved.` : 'Load saved.',
       )
       // navigate after the blocker sees dirty=false
       setTimeout(() =>
@@ -341,9 +303,7 @@ function LoadForm({ load, pending }: { load?: Load; pending: boolean }) {
     ? load.load_number
       ? `Edit load #${load.load_number}`
       : 'Edit pending load'
-    : pending
-      ? 'New pending load'
-      : 'New load'
+    : 'New load'
 
   // --- Stops helpers ------------------------------------------------------------------------
   const setStop = (i: number, patch: Partial<StopIn>) =>
@@ -361,11 +321,6 @@ function LoadForm({ load, pending }: { load?: Load; pending: boolean }) {
           <span className="flex items-center gap-3">
             {title} {load && <StatusBadge status={load.status} />}
           </span>
-        }
-        subtitle={
-          pending && !load
-            ? 'A quote or phone call that is not confirmed yet. Only the customer, rate and equipment are needed; it gets a number when you open it.'
-            : undefined
         }
       />
 
@@ -436,16 +391,17 @@ function LoadForm({ load, pending }: { load?: Load; pending: boolean }) {
                 placeholder="PO or load #"
               />
             </Field>
-            <Field label="Equipment">
+            <Field label="Truck type">
               <input
                 className="input"
                 list="equipment"
                 value={form.equipment_type ?? ''}
                 onChange={(e) => set({ equipment_type: e.target.value })}
+                placeholder="Truck type"
               />
               <datalist id="equipment">
-                {EQUIPMENT.map((e) => (
-                  <option key={e} value={e} />
+                {TRUCK_TYPES.map((t) => (
+                  <option key={t} value={t} />
                 ))}
               </datalist>
             </Field>
@@ -510,7 +466,7 @@ function LoadForm({ load, pending }: { load?: Load; pending: boolean }) {
             className="mb-4 inline-flex rounded-md border border-slate-300 p-0.5"
             role="radiogroup"
           >
-            {(['none', 'driver', 'carrier'] as const).map((t) => (
+            {(['none', 'driver'] as const).map((t) => (
               <button
                 key={t}
                 type="button"
@@ -523,13 +479,7 @@ function LoadForm({ load, pending }: { load?: Load; pending: boolean }) {
                     : 'text-slate-600 hover:bg-slate-100'
                 }`}
               >
-                {
-                  {
-                    none: 'Not assigned',
-                    driver: 'Company driver',
-                    carrier: 'Carrier',
-                  }[t]
-                }
+                {{ none: 'Not assigned', driver: 'Driver' }[t]}
               </button>
             ))}
           </div>
@@ -566,43 +516,14 @@ function LoadForm({ load, pending }: { load?: Load; pending: boolean }) {
             />
           )}
           {form.assignment_type === 'carrier' && (
-            <>
-              <div className="mb-4 grid grid-cols-4 gap-3">
-                <Field label="Carrier" className="col-span-2">
-                  <EntityPicker
-                    list="carriers"
-                    ariaLabel="Carrier"
-                    value={form.carrier_id}
-                    onChange={(id) => set({ carrier_id: id })}
-                    onAddNew={
-                      !isAdmin
-                        ? undefined
-                        : (name) =>
-                            setAdding({
-                              list: 'carriers',
-                              name,
-                              onSaved: (id) => set({ carrier_id: id }),
-                            })
-                    }
-                  />
-                </Field>
-                <div className="col-span-2 self-end text-right">
-                  <Total label="Carrier cost" cents={carrier.total} />
-                </div>
-              </div>
-              <RateBlock
-                prefix="carr"
-                form={form}
-                set={set}
-                miles={form.loaded_miles}
-                total={carrier}
-              />
-              <Charges side="carrier" form={form} set={set} />
-            </>
+            <p role="alert" className="alert-error">
+              This load was booked with a carrier. Carriers are no longer used:
+              choose a driver (or Not assigned) above to save changes.
+            </p>
           )}
           {form.assignment_type === 'none' && (
             <p className="text-sm text-slate-500">
-              Assign a driver and truck, or a carrier, before dispatching.
+              Assign a driver and truck before dispatching.
             </p>
           )}
         </Card>
@@ -635,9 +556,7 @@ function LoadForm({ load, pending }: { load?: Load; pending: boolean }) {
         >
           {form.stops.length === 0 && (
             <p className="text-sm text-slate-500">
-              {pending
-                ? 'Stops are optional for a pending load.'
-                : 'Add at least one pickup and one delivery.'}
+              Add at least one pickup and one delivery.
             </p>
           )}
           <ol className="space-y-3">
@@ -652,32 +571,13 @@ function LoadForm({ load, pending }: { load?: Load; pending: boolean }) {
                 onRemove={() =>
                   set({ stops: form.stops.filter((_, j) => j !== i) })
                 }
-                onAddLocation={(name) =>
-                  setAdding({
-                    list: 'locations',
-                    name,
-                    onSaved: (id) => setStop(i, { location_id: id }),
-                  })
-                }
               />
             ))}
           </ol>
         </Card>
 
         {/* ---------------- Miles ---------------- */}
-        <Card
-          title="Miles"
-          aside={
-            settings.data?.maps_enabled && (
-              <CalculateMiles
-                locationIds={form.stops
-                  .map((s) => s.location_id)
-                  .filter(Boolean)}
-                onMiles={(miles) => set({ loaded_miles: miles })}
-              />
-            )
-          }
-        >
+        <Card title="Miles">
           <div className="grid grid-cols-4 gap-3">
             <NumberField
               label="Loaded miles"
@@ -711,11 +611,7 @@ function LoadForm({ load, pending }: { load?: Load; pending: boolean }) {
           <div className="grid grid-cols-3 gap-3">
             {(
               [
-                [
-                  'dispatch_notes',
-                  'Dispatch notes',
-                  'Printed for the carrier and driver',
-                ],
+                ['dispatch_notes', 'Dispatch notes', 'Printed for the driver'],
                 ['customer_notes', 'Customer notes', 'Printed on the invoice'],
                 [
                   'internal_notes',
@@ -1106,7 +1002,6 @@ function StopCard({
   onChange,
   onMove,
   onRemove,
-  onAddLocation,
 }: {
   stop: Keyed<StopIn>
   index: number
@@ -1114,7 +1009,6 @@ function StopCard({
   onChange: (patch: Partial<StopIn>) => void
   onMove: (by: -1 | 1) => void
   onRemove: () => void
-  onAddLocation: (name: string) => void
 }) {
   const text = (k: keyof StopIn) => ({
     value: (stop[k] as string | null) ?? '',
@@ -1172,14 +1066,24 @@ function StopCard({
         </div>
       </div>
       <div className="grid grid-cols-6 gap-3">
-        <Field label="Location" className="col-span-3">
-          <EntityPicker
-            list="locations"
-            ariaLabel={`Stop ${index + 1} location`}
-            value={stop.location_id || null}
-            onChange={(id) => onChange({ location_id: id ?? '' })}
-            onAddNew={onAddLocation}
+        <Field label="Place name" className="col-span-3">
+          <input
+            className="input"
+            required
+            aria-label={`Stop ${index + 1} place`}
+            placeholder="Warehouse, port or company"
+            value={stop.location_name}
+            onChange={(e) => onChange({ location_name: e.target.value })}
           />
+        </Field>
+        <Field label="Address" className="col-span-3">
+          <input className="input" {...text('address')} />
+        </Field>
+        <Field label="City" className="col-span-2">
+          <input className="input" {...text('city')} />
+        </Field>
+        <Field label="Emirate / state" className="col-span-2">
+          <input className="input" {...text('state')} />
         </Field>
         <Field label="Date">
           <input type="date" className="input" {...text('date')} />
@@ -1228,33 +1132,5 @@ function StopCard({
         </Field>
       </div>
     </li>
-  )
-}
-
-function CalculateMiles({
-  locationIds,
-  onMiles,
-}: {
-  locationIds: string[]
-  onMiles: (miles: number) => void
-}) {
-  const calc = useMutation({
-    mutationFn: () => calculateMiles(locationIds),
-    onSuccess: (r) => {
-      onMiles(r.miles)
-      toast(`Loaded miles set to ${r.miles}.`)
-    },
-    onError: (e) => toast(e.message, 'error'),
-  })
-  return (
-    <button
-      type="button"
-      className="btn"
-      disabled={locationIds.length < 2 || calc.isPending}
-      onClick={() => calc.mutate()}
-    >
-      <RouteIcon size={15} />{' '}
-      {calc.isPending ? 'Calculating…' : 'Calculate miles'}
-    </button>
   )
 }

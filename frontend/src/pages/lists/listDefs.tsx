@@ -2,6 +2,7 @@
 import type { ReactNode } from 'react'
 import type { ListName, ListRow } from '../../api/lists'
 import { fmtDate } from '../../lib/dates'
+import { TRUCK_TYPES } from '../../lib/truckTypes'
 import {
   money,
   PAY_TYPE_LABEL,
@@ -91,40 +92,6 @@ export const LISTS: { [L in ListName]: ListDef<L> } = {
     ],
     defaults: { country: 'AE', payment_terms_days: 30, is_active: true },
   },
-  locations: {
-    title: 'Locations',
-    singular: 'location',
-    columns: [
-      { label: 'Name', render: (r) => r.name, className: 'font-medium' },
-      { label: 'Address', render: (r) => r.address1 ?? '—' },
-      { label: 'City', render: place },
-      { label: 'Hours', render: (r) => r.hours ?? '—' },
-      {
-        label: 'Appt.',
-        render: (r) => (r.appointment_required ? 'Required' : '—'),
-      },
-    ],
-    fields: [
-      { key: 'name', label: 'Name', required: true, wide: true },
-      ...ADDRESS,
-      { key: 'contact_name', label: 'Contact name' },
-      { key: 'phone', label: 'Phone', kind: 'tel' },
-      { key: 'hours', label: 'Hours', hint: 'e.g. Mon–Fri 7am–3pm' },
-      {
-        key: 'appointment_required',
-        label: 'Appointment required',
-        kind: 'bool',
-      },
-      {
-        key: 'notes',
-        label: 'Notes for drivers and carriers',
-        kind: 'textarea',
-        wide: true,
-        hint: 'Printed on the rate confirmation, e.g. “Door 3, ask for Bob”.',
-      },
-    ],
-    defaults: { country: 'AE', appointment_required: false, is_active: true },
-  },
   drivers: {
     title: 'Drivers',
     singular: 'driver',
@@ -172,6 +139,7 @@ export const LISTS: { [L in ListName]: ListDef<L> } = {
     singular: 'truck',
     columns: [
       { label: 'Unit', render: (r) => r.unit_number, className: 'font-medium' },
+      { label: 'Type', render: (r) => r.truck_type ?? '—' },
       {
         label: 'Truck',
         render: (r) =>
@@ -188,6 +156,12 @@ export const LISTS: { [L in ListName]: ListDef<L> } = {
     ],
     fields: [
       { key: 'unit_number', label: 'Unit number', required: true },
+      {
+        key: 'truck_type',
+        label: 'Truck type',
+        kind: 'select',
+        options: TRUCK_TYPES.map((t) => [t, t]),
+      },
       { key: 'year', label: 'Year', kind: 'int' },
       { key: 'make', label: 'Make' },
       { key: 'model', label: 'Model' },
@@ -224,37 +198,6 @@ export const LISTS: { [L in ListName]: ListDef<L> } = {
     ],
     defaults: { is_active: true },
     expiryKeys: ['plate_expiry', 'inspection_expiry'],
-  },
-  carriers: {
-    title: 'Carriers',
-    singular: 'carrier',
-    columns: [
-      { label: 'Name', render: (r) => r.name, className: 'font-medium' },
-      {
-        label: 'MC / DOT',
-        render: (r) =>
-          [r.mc_number, r.dot_number].filter(Boolean).join(' / ') || '—',
-      },
-      { label: 'City', render: place },
-      { label: 'Contact', render: (r) => r.contact_name ?? '—' },
-      { label: 'Phone', render: (r) => r.phone ?? '—' },
-      { label: 'Insurance exp.', render: (r) => fmtDate(r.insurance_expiry) },
-    ],
-    fields: [
-      { key: 'name', label: 'Name', required: true, wide: true },
-      { key: 'mc_number', label: 'MC number' },
-      { key: 'dot_number', label: 'DOT number' },
-      ...ADDRESS,
-      { key: 'contact_name', label: 'Contact name' },
-      { key: 'phone', label: 'Phone', kind: 'tel' },
-      { key: 'email', label: 'Dispatch email', kind: 'email', wide: true },
-      { key: 'tax_id', label: 'Tax ID' },
-      { key: 'payment_terms_days', label: 'Payment terms (days)', kind: 'int' },
-      { key: 'insurance_provider', label: 'Insurance provider' },
-      { key: 'insurance_expiry', label: 'Insurance expiry', kind: 'date' },
-    ],
-    defaults: { country: 'AE', payment_terms_days: 30, is_active: true },
-    expiryKeys: ['insurance_expiry'],
   },
 }
 

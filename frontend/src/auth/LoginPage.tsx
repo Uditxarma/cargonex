@@ -1,6 +1,6 @@
 import { useMutation, useQueryClient } from '@tanstack/react-query'
 import { type FormEvent } from 'react'
-import { Link, Navigate, useLocation, useNavigate } from 'react-router-dom'
+import { Navigate, useLocation, useNavigate } from 'react-router-dom'
 import { login } from '../api/auth'
 import { setCompanyScope } from '../api/client'
 import { FullPage } from '../components/FullPage'
@@ -78,12 +78,6 @@ export function LoginPage() {
         >
           {mutation.isPending ? 'Signing in…' : 'Sign in'}
         </button>
-        <p className="text-center text-xs text-slate-500">
-          New to CARGONEX?{' '}
-          <Link to="/signup" className="text-teal-700 hover:underline">
-            Start a subscription · AED 350/month
-          </Link>
-        </p>
       </form>
     </FullPage>
   )

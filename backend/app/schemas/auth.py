@@ -6,6 +6,8 @@ from pydantic import BaseModel, ConfigDict, StringConstraints
 
 Role = Literal["super_admin", "admin", "dispatcher", "accounts"]
 CompanyRole = Literal["admin", "dispatcher", "accounts"]
+# A company has exactly one admin (created with the company); everyone else is staff.
+StaffRole = Literal["dispatcher", "accounts"]
 # ponytail: shape check only; add email-validator once mail goes to these addresses.
 Email = Annotated[
     str,

@@ -7,7 +7,7 @@ from tests.conftest import login, make_company, make_user
 from tests.factories import (
     API,
     add,
-    carrier,
+    carrier_load,
     create_load,
     deliver,
     driver_and_truck,
@@ -27,18 +27,19 @@ def test_dashboard_totals_match_hand_calculation(client: TestClient) -> None:
     lists = make_lists(company, None)
     login(client, "a@x.com")
     # Each load bills AED 12,400 (10,000 + 500 P/D + 18% FSC 1,800 + 100 lumper).
-    deliver(client, company, lists, assignment_type="carrier", carrier_id=carrier(company),
-            carr_rate_cents=850_000, carr_pd_cents=50_000, carr_fsc_value=180_000)  # fmt: skip
+    legacy = carrier_load(client, company, lists, carr_rate_cents=850_000, carr_pd_cents=50_000,
+                          carr_fsc_value=180_000)  # fmt: skip
+    for to in ("dispatched", "on_route", "delivered"):
+        legacy = move(client, legacy, to)
     move(client, deliver(client, company, lists), "to_invoice")  # with Accounts: still counted
     create_load(client, lists)  # open
-    create_load(client, lists, pending=True, stops=[])  # pending
 
     d = client.get(f"{API}/dashboard").json()
     assert d["revenue_cents"] == 2 * 1_240_000
     # carrier margin 12,400 - 10,800 = 1,600; driver margin 12,400 - 80% of 12,300 = 2,560
     assert d["margin_cents"] == 160_000 + 256_000
     assert d["margin_bp"] == round(416_000 * 10000 / 2_480_000)
-    assert d["open_loads"] == 2
+    assert d["open_loads"] == 1
     assert (d["delivered_not_invoiced_count"], d["delivered_not_invoiced_cents"]) == (2, 2_480_000)
     assert d["unpaid_invoices_cents"] == 0
     assert sum(w["revenue_cents"] for w in d["weekly"]) == 2_480_000

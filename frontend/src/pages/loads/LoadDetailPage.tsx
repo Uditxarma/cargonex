@@ -390,7 +390,7 @@ function Overview({ load }: { load: Load }) {
       <Box title="Notes" className="lg:col-span-2">
         {(
           [
-            ['Dispatch (carrier & driver see)', load.dispatch_notes],
+            ['Dispatch (driver sees)', load.dispatch_notes],
             ['Customer (on invoice)', load.customer_notes],
             ['Internal', load.internal_notes],
           ] as const

@@ -50,12 +50,11 @@ def test_suspended_or_unpaid_company_cannot_work(client: TestClient) -> None:
     r = client.post(LOGIN, json={"email": "s@x.com", "password": PASSWORD})
     assert r.status_code == 403 and "suspended" in r.json()["detail"]
     r = client.post(LOGIN, json={"email": "e@x.com", "password": PASSWORD})
-    assert r.status_code == 403 and "Ask your admin to renew" in r.json()["detail"]
-    # The admin signs in, but only to pay: everything else is closed.
-    login(client, "boss@x.com")
-    assert client.get("/api/v1/auth/me").json()["company"]["access"] == "unpaid"
-    r = client.get("/api/v1/loads")
-    assert r.status_code == 403 and "Billing page" in r.json()["detail"]
+    assert r.status_code == 403 and "Ask your admin to contact CARGONEX" in r.json()["detail"]
+    # The admin is kept out as well: there is no payment page any more, only the super admin
+    # can extend the subscription.
+    r = client.post(LOGIN, json={"email": "boss@x.com", "password": PASSWORD})
+    assert r.status_code == 403 and "Contact CARGONEX to renew" in r.json()["detail"]
     # A wrong password still gets the generic answer, so it reveals nothing.
     r = client.post(LOGIN, json={"email": "e@x.com", "password": "wrong-password!"})
     assert r.status_code == 401

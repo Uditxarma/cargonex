@@ -14,12 +14,15 @@ import { Drawer } from '../../components/Drawer'
 import { TempPasswordDrawer } from '../../components/TempPasswordDrawer'
 import { toast } from '../../lib/toast'
 
-const ROLES: CompanyRole[] = ['admin', 'dispatcher', 'accounts']
+// A company has one admin, created with the company; everyone else is staff.
+const ROLES: CompanyRole[] = ['dispatcher', 'accounts']
 const fmt = (iso: string | null) =>
   iso ? new Date(iso).toLocaleString() : 'Never'
 
 export function UsersPage() {
   const me = useMe().data!
+  // The super admin can look at a company's users; only its own admin changes them.
+  const canManage = me.role === 'admin'
   const queryClient = useQueryClient()
   const users = useQuery({ queryKey: ['users'], queryFn: listUsers })
   const [inviting, setInviting] = useState(false)
@@ -73,17 +76,19 @@ export function UsersPage() {
         <div>
           <h1 className="text-xl font-semibold">Users</h1>
           <p className="text-sm text-slate-500">
-            Your company's people. Admins manage everything; Dispatchers book
-            and move their own loads; Accounts invoices them. Your plan may
-            limit active users.
+            Your company's people. You are the only admin; Dispatchers book and
+            move their own loads; Accounts invoices them. Your plan may limit
+            active users.
           </p>
         </div>
-        <button
-          className="btn btn-primary"
-          onClick={() => (invite.reset(), setInviting(true))}
-        >
-          <Plus size={16} /> Invite user
-        </button>
+        {canManage && (
+          <button
+            className="btn btn-primary"
+            onClick={() => (invite.reset(), setInviting(true))}
+          >
+            <Plus size={16} /> Invite user
+          </button>
+        )}
       </div>
 
       {users.isPending ? (
@@ -117,6 +122,7 @@ export function UsersPage() {
             <tbody className="divide-y divide-slate-100">
               {users.data.map((u) => {
                 const self = u.id === me.id
+                const isAdmin = u.role === 'admin'
                 return (
                   <tr
                     key={u.id}
@@ -132,24 +138,28 @@ export function UsersPage() {
                     </td>
                     <td className="px-3 py-2">{u.email}</td>
                     <td className="px-3 py-1.5">
-                      <select
-                        aria-label={`Role for ${u.full_name}`}
-                        className="input py-1"
-                        value={u.role}
-                        disabled={self || update.isPending}
-                        onChange={(e) =>
-                          update.mutate({
-                            id: u.id,
-                            role: e.target.value as CompanyRole,
-                          })
-                        }
-                      >
-                        {ROLES.map((r) => (
-                          <option key={r} value={r}>
-                            {ROLE_LABEL[r]}
-                          </option>
-                        ))}
-                      </select>
+                      {isAdmin ? (
+                        ROLE_LABEL.admin
+                      ) : (
+                        <select
+                          aria-label={`Role for ${u.full_name}`}
+                          className="input py-1"
+                          value={u.role}
+                          disabled={!canManage || update.isPending}
+                          onChange={(e) =>
+                            update.mutate({
+                              id: u.id,
+                              role: e.target.value as CompanyRole,
+                            })
+                          }
+                        >
+                          {ROLES.map((r) => (
+                            <option key={r} value={r}>
+                              {ROLE_LABEL[r]}
+                            </option>
+                          ))}
+                        </select>
+                      )}
                     </td>
                     <td className="px-3 py-2">
                       <span
@@ -172,7 +182,7 @@ export function UsersPage() {
                       {fmt(u.last_login_at)}
                     </td>
                     <td className="px-3 py-1.5 text-right whitespace-nowrap">
-                      {!self && (
+                      {canManage && !isAdmin && (
                         <div className="inline-flex gap-2">
                           <button
                             className="btn"

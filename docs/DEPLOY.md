@@ -7,7 +7,7 @@ Two separate environments, never mixed:
 | EC2 | t3.medium | t3.small |
 | Database | RDS PostgreSQL 16 (private subnet) | Postgres container on the same EC2 (`--profile demo`) |
 | Files | private S3 bucket `cargonex-prod-files` | private S3 bucket `cargonex-demo-files` (or local disk) |
-| Who can reach it | public (clients sign up and sign in from anywhere; Stripe calls the webhook) | public, for presentations |
+| Who can reach it | public (clients sign in from anywhere) | public, for presentations |
 | `APP_ENV` | `production` | `demo` |
 
 Commands below use `prod`. For the demo, replace `prod` with `demo` and follow the notes marked **demo**.
@@ -17,14 +17,14 @@ Set these once in your shell:
 export AWS_REGION=me-central-1         # UAE
 export ENV=prod
 export DOMAIN=tms.example.com          # the app's hostname
-export MAIL_DOMAIN=example.com         # the domain emails are sent from
+export MAIL_DOMAIN=example.com         # your domain (certificate contact address)
 ```
 
 ## 1. Network and EC2
 
 1. Use the default VPC or your own, with at least two private subnets (for RDS) and one public subnet (for EC2).
 2. Security group `cargonex-$ENV-web`:
-   - inbound **443** from anywhere (clients and Stripe must reach it), and 80 (it only redirects to HTTPS);
+   - inbound **443** from anywhere (clients must reach it), and 80 (it only redirects to HTTPS);
    - **no port 22**. Shell access is through SSM Session Manager.
 3. IAM role `cargonex-$ENV-ec2` attached to the instance, with:
    - `AmazonSSMManagedInstanceCore` (Session Manager and Parameter Store access);
@@ -91,38 +91,6 @@ aws s3api put-bucket-encryption --bucket cargonex-$ENV-files \
 There are no access keys on the server. boto3 picks up the EC2 instance role on its own. Files are opened through
 5-minute presigned links.
 
-## 4. Email (SES)
-
-1. SES console → Verified identities → Create identity → **Domain** = `$MAIL_DOMAIN`, with Easy DKIM (RSA 2048).
-   If the domain is in Route 53, SES adds the three DKIM CNAMEs for you. Otherwise add them at your DNS host.
-2. SPF: add or extend the TXT record on `$MAIL_DOMAIN`: `v=spf1 include:amazonses.com ~all`.
-   For a custom MAIL FROM domain (recommended), set `mail.$MAIL_DOMAIN` in SES and add the MX and TXT records it shows.
-3. Optionally add a DMARC TXT record on `_dmarc.$MAIL_DOMAIN`: `v=DMARC1; p=quarantine; rua=mailto:dmarc@$MAIL_DOMAIN`.
-4. Request production access (SES starts in a sandbox that can only send to verified addresses).
-5. SES → SMTP settings → Create SMTP credentials. Use the SMTP endpoint (`email-smtp.$AWS_REGION.amazonaws.com`, port 587) below.
-
-Emails go out from `MAIL_FROM` (for example `dispatch@$MAIL_DOMAIN`), with the PDF attached and the sending user's own address as Reply-To.
-Without `SMTP_HOST`, the app logs emails instead of sending them. This is handy for the demo.
-
-## 4b. Payments (Stripe)
-
-Clients pay **AED 350 per company per month** by card through Stripe. The price is set in the
-code (`backend/app/services/billing.py`), so no product needs creating in Stripe.
-
-1. Create a Stripe account registered in the UAE (payouts in AED). Use test mode for the demo.
-2. Developers → API keys: copy the secret key (`sk_live_…`, or `sk_test_…`) into `STRIPE_SECRET_KEY`.
-3. Developers → Webhooks → Add endpoint: `https://$DOMAIN/api/v1/billing/webhook`, events
-   `checkout.session.completed`, `invoice.paid`, `invoice.payment_failed`,
-   `customer.subscription.deleted`. Copy its signing secret into `STRIPE_WEBHOOK_SECRET`.
-4. Settings → Billing → Customer portal: save it (lets clients change their card, see invoices
-   and cancel from the app's Billing page).
-
-Without these keys the app runs normally, but sign-up and the pay buttons say online payment is
-not set up; you can still create companies by hand under Platform → Companies.
-
-Local testing: `stripe listen --forward-to localhost:8000/api/v1/billing/webhook` prints a
-`whsec_…` secret to use; pay with card 4242 4242 4242 4242.
-
 ## 5. Secrets (SSM Parameter Store)
 
 One SecureString per variable under `/cargonex/$ENV/`. Use a **different `JWT_SECRET` per environment**.
@@ -139,15 +107,7 @@ put COOKIE_DOMAIN ''                       # blank = host-only cookie (recommend
 put STORAGE_BACKEND s3
 put S3_BUCKET cargonex-$ENV-files
 put AWS_REGION $AWS_REGION
-put SMTP_HOST email-smtp.$AWS_REGION.amazonaws.com
-put SMTP_PORT 587
-put SMTP_USER '<ses smtp user>'
-put SMTP_PASSWORD '<ses smtp password>'
-put MAIL_FROM "dispatch@$MAIL_DOMAIN"
 put DOCS_ENABLED false                     # hides /api/docs
-put GOOGLE_MAPS_API_KEY ''                 # optional
-put STRIPE_SECRET_KEY 'sk_live_…'          # demo: sk_test_…  (see "Payments (Stripe)")
-put STRIPE_WEBHOOK_SECRET 'whsec_…'
 put DOMAIN $DOMAIN
 ```
 
@@ -244,6 +204,4 @@ to be able to restore deleted or overwritten files.
 - [ ] `DOCS_ENABLED=false`, `APP_ENV=production`, unique 32+ character `JWT_SECRET`
 - [ ] RDS not publicly accessible, encrypted, backups kept 7+ days
 - [ ] S3 Block Public Access on, SSE-S3 on, no access keys on the server
-- [ ] SES domain verified with SPF and DKIM
 - [ ] Nginx headers present (step 7 curl); `/api/v1/auth/login` and `/api/v1/public/signup` rate-limited (5/min per IP)
-- [ ] Stripe live keys and webhook secret set; a test sign-up activates the company

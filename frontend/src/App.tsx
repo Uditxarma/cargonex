@@ -6,8 +6,6 @@ import { useAccess } from './auth/useMe'
 import { AppShell } from './components/AppShell'
 import { HOME } from './lib/nav'
 import { AccountsPage } from './pages/accounting/AccountsPage'
-import { BillingPage } from './pages/billing/BillingPage'
-import { SignupPage, SignupSuccessPage } from './pages/billing/SignupPage'
 import { DashboardPage } from './pages/dashboard/DashboardPage'
 import { ListPage } from './pages/lists/ListPage'
 import { BoardPage } from './pages/loads/BoardPage'
@@ -31,8 +29,6 @@ export default function App() {
     <Routes>
       <Route path="/login" element={<LoginPage />} />
       <Route path="/change-password" element={<ChangePasswordPage />} />
-      <Route path="/signup" element={<SignupPage />} />
-      <Route path="/signup/success" element={<SignupSuccessPage />} />
       <Route element={<RequireRole />}>
         <Route element={<AppShell />}>
           <Route index element={<Home />} />
@@ -64,7 +60,6 @@ export default function App() {
               <Route path="users" element={<UsersPage />} />
               <Route path="audit" element={<AuditLogPage />} />
             </Route>
-            <Route path="/billing" element={<BillingPage />} />
           </Route>
           <Route
             path="*"

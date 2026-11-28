@@ -9,7 +9,6 @@ from app.config import settings
 from app.routers import (
     accounting,
     auth,
-    billing,
     dashboard,
     documents,
     files,
@@ -29,8 +28,6 @@ app = FastAPI(
 )
 
 UNSAFE_METHODS = {"POST", "PUT", "PATCH", "DELETE"}
-# Stripe posts webhooks without cookies or our header; the Stripe signature protects them.
-CSRF_EXEMPT = {"/api/v1/billing/webhook"}
 
 
 @app.middleware("http")
@@ -38,11 +35,7 @@ async def require_csrf_header(
     request: Request, call_next: Callable[[Request], Awaitable[Response]]
 ) -> Response:
     # A cross-site form or <img> cannot set custom headers; SameSite=Strict is the first wall.
-    if (
-        request.method in UNSAFE_METHODS
-        and request.url.path not in CSRF_EXEMPT
-        and request.headers.get("x-requested-with") != "cargonex"
-    ):
+    if request.method in UNSAFE_METHODS and request.headers.get("x-requested-with") != "cargonex":
         return JSONResponse({"detail": "Missing X-Requested-With header."}, status_code=403)
     return await call_next(request)
 
@@ -80,7 +73,6 @@ for module in (
     auth,
     users,
     platform,
-    billing,
     settings_router,
     lists,
     loads,

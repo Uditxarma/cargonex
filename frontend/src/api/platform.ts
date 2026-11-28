@@ -1,9 +1,9 @@
-// Super admin only: client companies (subscriptions) and every user.
+// Super admin only: client companies (subscriptions) and a read-only list of every user.
 import type { User } from './auth'
 import { api, qs } from './client'
 import type { UserWithPassword } from './users'
 
-/** standard = the paid plan (AED 350/month); trial = set up by hand, free until its date */
+/** standard = the paid plan, trial = free until its end date; both are set by hand */
 export type Plan = 'trial' | 'standard'
 export const PLANS: Plan[] = ['trial', 'standard']
 
@@ -20,9 +20,6 @@ export type Company = {
   city: string | null
   country: string
   status: 'active' | 'unpaid' | 'suspended'
-  billing_status: 'manual' | 'pending' | 'active' | 'past_due' | 'canceled'
-  stripe_customer_id: string | null
-  stripe_subscription_id: string | null
   active_users: number
   load_count: number
   open_invoices_cents: number
@@ -58,14 +55,3 @@ export type PlatformUser = User & { company_name: string | null }
 
 export const listAllUsers = (params: { company_id?: string; q?: string }) =>
   api<PlatformUser[]>(`/platform/users${qs(params)}`)
-
-export const setUserActive = (id: string, is_active: boolean) =>
-  api<PlatformUser>(`/platform/users/${id}`, {
-    method: 'PATCH',
-    body: { is_active },
-  })
-
-export const resetAnyPassword = (id: string) =>
-  api<UserWithPassword>(`/platform/users/${id}/reset-password`, {
-    method: 'POST',
-  })

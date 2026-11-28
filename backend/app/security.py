@@ -175,10 +175,7 @@ class Ctx:
         return self.company.id
 
 
-def require_role(*roles: str, allow_unpaid: bool = False) -> Callable[..., Ctx]:
-    """allow_unpaid: also open to the admin of a company whose subscription is unpaid (the
-    billing endpoints, so they can pay)."""
-
+def require_role(*roles: str) -> Callable[..., Ctx]:
     def dependency(
         request: Request, user: User = Depends(current_user), db: Session = Depends(get_db)
     ) -> Ctx:
@@ -201,7 +198,7 @@ def require_role(*roles: str, allow_unpaid: bool = False) -> Callable[..., Ctx]:
         else:
             assert user.company is not None  # enforced by users_company_matches_role
             company = user.company
-            if reason := company.block_reason(user.role, date.today(), allow_unpaid=allow_unpaid):
+            if reason := company.block_reason(user.role, date.today()):
                 raise HTTPException(status.HTTP_403_FORBIDDEN, reason)
             role = user.role
         if role not in roles:

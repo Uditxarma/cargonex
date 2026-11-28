@@ -97,18 +97,31 @@ def test_suspending_a_company_locks_its_users_out(client: TestClient) -> None:
     login(staff, "d@acme.com")
 
 
-def test_super_admin_can_reset_any_password_and_deactivate_users(client: TestClient) -> None:
-    target = make_user("d@acme.com", "dispatcher", company=make_company("Acme"))
-    me = make_user("owner@cargonex.com", "super_admin")
+def test_super_admin_can_see_users_but_not_reset_or_deactivate_them(client: TestClient) -> None:
+    acme = make_company("Acme")
+    boss = make_user("boss@acme.com", "admin", company=acme)
+    target = make_user("d@acme.com", "dispatcher", company=acme)
+    make_user("owner@cargonex.com", "super_admin")
     login(client, "owner@cargonex.com")
-    r = client.post(f"{PLATFORM}/users/{target.id}/reset-password")
-    assert r.status_code == 200
-    temp = r.json()["temporary_password"]
-    assert client.patch(f"{PLATFORM}/users/{me.id}", json={"is_active": False}).status_code == 400
-    r = client.patch(f"{PLATFORM}/users/{target.id}", json={"is_active": False})
+    assert {u["email"] for u in client.get(f"{PLATFORM}/users").json()} >= {"d@acme.com"}
+    # The old platform-level actions are gone ...
+    assert client.post(f"{PLATFORM}/users/{target.id}/reset-password").status_code in (404, 405)
+    assert client.patch(f"{PLATFORM}/users/{target.id}", json={"is_active": False}).status_code in (
+        404,
+        405,
+    )
+    # ... and opening the company does not bring them back: only its own admin may do them.
+    scope = {"X-Company-Id": str(acme.id)}
+    assert len(client.get(f"{API}/users", headers=scope).json()) == 2
+    r = client.post(f"{API}/users/{target.id}/reset-password", headers=scope)
+    assert r.status_code == 403 and "Only the company's admin" in r.json()["detail"]
+    r = client.patch(f"{API}/users/{target.id}", json={"is_active": False}, headers=scope)
+    assert r.status_code == 403
+    login(client, "boss@acme.com")
+    assert client.post(f"{API}/users/{target.id}/reset-password").status_code == 200
+    r = client.patch(f"{API}/users/{target.id}", json={"is_active": False})
     assert r.status_code == 200 and r.json()["is_active"] is False
-    r = client.post(f"{API}/auth/login", json={"email": "d@acme.com", "password": temp})
-    assert r.status_code == 401
+    assert boss.id != target.id
 
 
 def test_super_admin_opens_company_links_with_a_query_parameter(client: TestClient) -> None:

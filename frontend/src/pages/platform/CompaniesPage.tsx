@@ -20,14 +20,6 @@ import { fmtDate } from '../../lib/dates'
 import { money } from '../../lib/money'
 import { toast } from '../../lib/toast'
 
-const BILLING_TEXT: Record<Company['billing_status'], string> = {
-  manual: 'Manual',
-  pending: 'Awaiting payment',
-  active: 'Stripe · paying',
-  past_due: 'Stripe · payment failed',
-  canceled: 'Stripe · canceled',
-}
-
 const STATUS_BADGE: Record<Company['status'], string> = {
   active: 'bg-teal-50 text-teal-700',
   unpaid: 'bg-amber-50 text-amber-700',
@@ -55,7 +47,7 @@ export function CompaniesPage() {
     <div>
       <PageHeader
         title="Companies"
-        subtitle="Each client that bought a subscription. Open one to see and manage its data as its admin."
+        subtitle="Each client company. Add companies and set their subscription here (no online payment); open one to see its data."
         actions={
           <button className="btn btn-primary" onClick={() => setEditing('new')}>
             <Plus size={15} /> New company
@@ -74,8 +66,7 @@ export function CompaniesPage() {
                 <th>Company</th>
                 <th>Status</th>
                 <th>Plan</th>
-                <th>Billing</th>
-                <th>Paid until</th>
+                <th>Subscription ends</th>
                 <th className="text-right">Users</th>
                 <th className="text-right">Loads</th>
                 <th className="text-right">Unpaid invoices</th>
@@ -97,11 +88,10 @@ export function CompaniesPage() {
                   <span
                     className={`rounded-full px-2 py-0.5 text-xs font-medium capitalize ${STATUS_BADGE[c.status]}`}
                   >
-                    {c.status}
+                    {c.status === 'unpaid' ? 'expired' : c.status}
                   </span>
                 </td>
                 <td className="capitalize">{c.plan}</td>
-                <td>{BILLING_TEXT[c.billing_status]}</td>
                 <td className="whitespace-nowrap">
                   {c.subscription_ends_on
                     ? fmtDate(c.subscription_ends_on)

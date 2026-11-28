@@ -31,13 +31,9 @@ def test_only_the_admin_adds_customers_and_truckers(client: TestClient) -> None:
         assert client.post(f"{API}/drivers", json=driver).status_code == 403
         assert client.post(f"{API}/trucks", json={"unit_number": "T1"}).status_code == 403
         assert client.post(f"{API}/trailers", json={"unit_number": "R1"}).status_code == 403
-        assert client.post(f"{API}/carriers", json={"name": "C"}).status_code == 403
-    # Dispatchers add pickup/delivery locations while booking loads; Accounts does not.
-    login(client, "d@x.com")
-    location = create(client, "locations", name="Jebel Ali DC", city="Dubai")
-    assert location["country"] == "AE"
-    login(client, "acc@x.com")
-    assert client.post(f"{API}/locations", json={"name": "X"}).status_code == 403
+    # There is no carriers or locations list any more.
+    for gone in ("carriers", "locations"):
+        assert client.get(f"{API}/{gone}").status_code == 404
 
 
 def test_admin_assigns_customers_and_dispatchers_see_only_theirs(client: TestClient) -> None:

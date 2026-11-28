@@ -1,11 +1,8 @@
-from datetime import date
-
 from fastapi.testclient import TestClient
 
 from tests.conftest import login, make_company, make_user
 from tests.factories import (
     API,
-    carrier,
     create_load,
     deliver,
     driver_and_truck,
@@ -63,10 +60,10 @@ def test_records_of_another_company_cannot_be_used(client: TestClient) -> None:
     assert r.status_code == 404 and "driver" in r.json()["detail"]
     foreign_lists = make_lists(other, None)
     r = client.post(f"{API}/loads", json=load_body(lists, stops=[
-        {"stop_type": "pickup", "location_id": foreign_lists.shipper},
-        {"stop_type": "delivery", "location_id": lists.consignee},
+        {"stop_type": "pickup", **foreign_lists.shipper, "date": "2026-11-20"},
+        {"stop_type": "delivery", **lists.consignee, "date": "2026-11-22"},
     ]))  # fmt: skip
-    assert r.status_code == 404
+    assert r.status_code == 201  # places are typed per company; nothing of the other's is reused
 
 
 def test_dispatchers_never_see_each_others_loads(client: TestClient) -> None:
@@ -88,18 +85,25 @@ def test_dispatchers_never_see_each_others_loads(client: TestClient) -> None:
     assert client.get(f"{API}/loads").json()["total"] == 2
 
 
-def test_pending_load_has_no_number_until_opened(client: TestClient) -> None:
+def test_stop_places_are_typed_in_and_reused(client: TestClient) -> None:
     _, _, lists = _dispatcher(client)
-    pending = create_load(client, lists, pending=True, stops=[])
-    assert pending["load_number"] is None and pending["status"] == "pending"
-    deleted = move(client, create_load(client, lists, pending=True, stops=[]), "deleted")
-    assert deleted["load_number"] is None  # deleting a pending load uses no number
-    r = client.post(f"{API}/loads/{pending['id']}/status",
-                    json={"to": "open", "version": pending["version"]})  # fmt: skip
-    assert r.status_code == 400  # an active load needs stops
-    body = load_body(lists, version=pending["version"])
-    pending = client.patch(f"{API}/loads/{pending['id']}", json=body).json()
-    assert move(client, pending, "open")["load_number"] == 1001
+    a = create_load(client, lists)
+    b = create_load(client, lists)
+    assert a["stops"][0]["location_name"] == "Jebel Ali DC"
+    assert (a["stops"][0]["city"], a["stops"][1]["state"]) == ("Dubai", "AZ")
+    assert a["stops"][0]["location_name"] == b["stops"][0]["location_name"]
+    # A place is required on every stop; there is no map lookup or location list.
+    r = client.post(f"{API}/loads", json=load_body(lists, stops=[{"stop_type": "pickup"}]))
+    assert r.status_code == 422
+    assert client.get(f"{API}/locations").status_code == 404
+    assert client.post(f"{API}/loads/miles", json={"location_ids": []}).status_code != 200
+
+
+def test_loads_are_never_created_pending(client: TestClient) -> None:
+    _, _, lists = _dispatcher(client)
+    assert create_load(client, lists)["status"] == "open"
+    r = client.post(f"{API}/loads?pending=true", json=load_body(lists, stops=[]))
+    assert r.status_code == 400  # still needs its pickup and delivery
 
 
 def test_stale_version_and_invalid_move_return_409(client: TestClient) -> None:
@@ -164,23 +168,19 @@ def test_refused_load_restores_to_previous_status(client: TestClient) -> None:
     assert move(client, load, "covered")["load_number"] == 1001
 
 
-def test_expired_carrier_insurance_warns_and_blocks(client: TestClient) -> None:
-    company, _, lists = _dispatcher(client)
-    old = carrier(company, name="Old Insurance LLC", insurance_expiry=date(2020, 1, 1))
-    warnings = client.get(f"{API}/loads/warnings?carrier_id={old}").json()
-    assert warnings[0]["level"] == "block"
-    r = client.post(f"{API}/loads",
-                    json=load_body(lists, assignment_type="carrier", carrier_id=old))  # fmt: skip
-    assert r.status_code == 409
+def test_carriers_cannot_be_assigned(client: TestClient) -> None:
+    _, _, lists = _dispatcher(client)
+    r = client.post(f"{API}/loads", json=load_body(lists, assignment_type="carrier"))
+    assert r.status_code == 400 and "Carriers are not used" in r.json()["detail"]
+    assert client.get(f"{API}/carriers").status_code == 404
 
 
 def test_board_listing_and_summary_search(client: TestClient) -> None:
     _, _, lists = _dispatcher(client)
     create_load(client, lists, customer_ref="REF-777")
-    create_load(client, lists, pending=True, stops=[])
     board = client.get(f"{API}/loads?group=board").json()
-    assert board["total"] == 2
-    row = next(r for r in board["items"] if r["load_number"])
+    assert board["total"] == 1
+    row = board["items"][0]
     assert row["origin"] == {"city": "Dubai", "state": "DU"}
     assert row["pickup_date"] == "2026-11-20"
     assert client.get(f"{API}/loads?q=REF-777").json()["total"] == 1

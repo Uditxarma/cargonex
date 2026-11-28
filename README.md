@@ -1,24 +1,30 @@
 # CARGONEX
 
-Transport management for UAE trucking companies, sold by subscription (**AED 350 per company
-per month**, paid by card through Stripe). Backend: Python (FastAPI). Frontend: React.
+Transport management for UAE trucking companies, sold by subscription. There is no online
+payment: the super admin adds each company by hand and sets its subscription end date.
+Backend: Python (FastAPI). Frontend: React.
 Deployment: [docs/DEPLOY.md](docs/DEPLOY.md).
 
 ## Roles
 
 | Role | Can |
 |---|---|
-| **Super Admin** (you) | See every client company and user; create companies by hand (trials), change dates, suspend; **Open** any company to see and manage its data as its admin. |
-| **Admin** (client) | Everything in their company: users, customers, drivers, trucks, trailers, carriers, settings, billing. Assigns each customer to a dispatcher. |
-| **Dispatcher** | Only their own loads and assigned customers. Creates loads, adds locations, moves statuses until **To Invoice**. |
+| **Super Admin** (you) | See every client company and its users (view only); add companies, set their subscription, suspend; **Open** a company to look at its data. Cannot deactivate users or reset passwords. |
+| **Admin** (client) | The one admin of the company (created with the company, never a second one): users (deactivate, reset passwords), customers, drivers, trucks, trailers, settings. Assigns each customer to a dispatcher. |
+| **Dispatcher** | Only their own loads and assigned customers. Creates loads (typing each stop's place), moves statuses until **To Invoice**. |
 | **Accounts** | Only the Accounts portal, shared by all Accounts users of the company: invoice, mark sent / paid, reopen a load to its dispatcher. |
 
-Load flow: Pending → Open → … → Delivered → **To Invoice** (leaves the dispatcher) →
+Load flow: Open → … → Delivered → **To Invoice** (leaves the dispatcher) →
 **Invoiced** → sent → paid. Admin or Accounts can **reopen** a load back to its dispatcher.
 
-Subscriptions: a client signs up at `/signup` and pays on Stripe; the company is active until
-the end of each paid month. If a payment is missing, only its admin can sign in, and only to
-pay on the Billing page.
+Subscriptions: the super admin creates the company and its admin (a temporary password is
+shown once) and sets the subscription end date. After that date nobody in the company can sign
+in until the super admin extends it. Nothing is emailed by the platform.
+
+Trucks have a type from a fixed list (pickup, 5/10/15–20 ton, flatbed, reefer, tankers, …;
+see `TRUCK_TYPES` in `backend/app/models/lists.py` and `frontend/src/lib/truckTypes.ts`).
+Carriers and a locations list are not used any more. Existing databases need
+`ALTER TABLE trucks ADD COLUMN truck_type VARCHAR(100);`.
 
 ## Run locally (Windows, no PostgreSQL needed)
 
@@ -40,9 +46,7 @@ npm run dev                                        # http://localhost:5173
 
 On macOS/Linux use `.venv/bin/python` (or the Makefile targets).
 
-Optional settings in `backend/.env`: `STRIPE_SECRET_KEY` and `STRIPE_WEBHOOK_SECRET` (payments;
-see docs/DEPLOY.md), `SMTP_*` / `MAIL_FROM` (email; otherwise emails are only logged),
-`GOOGLE_MAPS_API_KEY` (mileage), `DATABASE_URL` (PostgreSQL instead of SQLite).
+Optional setting in `backend/.env`: `DATABASE_URL` (PostgreSQL instead of SQLite).
 
 PDFs need WeasyPrint's system libraries (GTK/Pango). They are in the Docker image; on Windows
 without GTK the PDF buttons say the PDF engine is missing.

@@ -1,14 +1,11 @@
 import {
   Building2,
   Caravan,
-  CreditCard,
   Contact,
-  Container,
   Factory,
   LayoutDashboard,
   ListChecks,
   type LucideIcon,
-  MapPin,
   Receipt,
   Settings,
   Truck,
@@ -90,12 +87,6 @@ export const NAV: NavGroup[] = [
         roles: DISPATCH,
       },
       {
-        label: 'Locations',
-        to: '/lists/locations',
-        icon: MapPin,
-        roles: DISPATCH,
-      },
-      {
         label: 'Drivers',
         to: '/lists/drivers',
         icon: Contact,
@@ -108,12 +99,6 @@ export const NAV: NavGroup[] = [
         icon: Caravan,
         roles: DISPATCH,
       },
-      {
-        label: 'Carriers',
-        to: '/lists/carriers',
-        icon: Container,
-        roles: DISPATCH,
-      },
     ],
   },
   {
@@ -124,7 +109,6 @@ export const NAV: NavGroup[] = [
         icon: Settings,
         roles: ['admin'],
       },
-      { label: 'Billing', to: '/billing', icon: CreditCard, roles: ['admin'] },
     ],
   },
 ]
@@ -138,16 +122,10 @@ export const canSee = (item: NavItem, role: Role, isSuper = false) =>
  * The sidebar for one role: hidden items dropped, empty sections dropped. A super admin
  * with a company open has role 'admin' plus isSuper, so they keep the Platform section.
  */
-export function navFor(
-  role: Role,
-  isSuper = false,
-  unpaid = false,
-): NavGroup[] {
+export function navFor(role: Role, isSuper = false): NavGroup[] {
   return NAV.map((g) => ({
     ...g,
-    items: g.items.filter(
-      (i) => canSee(i, role, isSuper) && (!unpaid || i.to === '/billing'),
-    ),
+    items: g.items.filter((i) => canSee(i, role, isSuper)),
   })).filter((g) => g.items.length > 0)
 }
 

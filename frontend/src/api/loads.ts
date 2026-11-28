@@ -8,7 +8,11 @@ export type Place = { city: string | null; state: string | null }
 
 export type StopIn = {
   stop_type: 'pickup' | 'delivery'
-  location_id: string
+  /** The place is typed in (no map lookup). */
+  location_name: string
+  address: string | null
+  city: string | null
+  state: string | null
   date: string | null
   time_from: string | null
   time_to: string | null
@@ -22,10 +26,6 @@ export type StopIn = {
 export type Stop = StopIn & {
   id: string
   sequence: number
-  location_name: string
-  address: string | null
-  city: string | null
-  state: string | null
   location_notes: string | null
 }
 
@@ -158,7 +158,6 @@ export type LoadFilters = {
   to?: string
   customer_id?: string
   driver_id?: string
-  carrier_id?: string
   invoice_status?: 'none' | 'open' | 'paid' | 'void'
   q?: string
   sort?: string
@@ -178,8 +177,8 @@ export const loadsCsvUrl = (filters: LoadFilters) =>
 
 export const getLoad = (id: string) => api<Load>(`/loads/${id}`)
 
-export const createLoad = (body: LoadIn, pending = false) =>
-  api<Load>(`/loads${pending ? '?pending=true' : ''}`, { method: 'POST', body })
+export const createLoad = (body: LoadIn) =>
+  api<Load>('/loads', { method: 'POST', body })
 
 export const updateLoad = (id: string, body: LoadIn & { version: number }) =>
   api<Load>(`/loads/${id}`, { method: 'PATCH', body })
@@ -215,13 +214,5 @@ export const assignmentWarnings = (params: {
   driver_id?: string | null
   truck_id?: string | null
   trailer_id?: string | null
-  carrier_id?: string | null
   load_id?: string | null
 }) => api<AssignmentWarning[]>(`/loads/warnings${qs(params)}`)
-
-/** Loaded miles across the stops in order (Google Distance Matrix; only when a key is set). */
-export const calculateMiles = (location_ids: string[]) =>
-  api<{ miles: number }>('/loads/miles', {
-    method: 'POST',
-    body: { location_ids },
-  })
