@@ -1,15 +1,21 @@
+from pathlib import Path
+
 from pydantic import field_validator, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 DEV_JWT_SECRET = "dev-only-jwt-secret-never-use-outside-development"  # noqa: S105
+
+BACKEND_DIR = Path(__file__).resolve().parent.parent
+DEFAULT_SQLITE_URL = f"sqlite:///{BACKEND_DIR / 'cargonex.db'}"
 
 
 class Settings(BaseSettings):
     model_config = SettingsConfigDict(env_file=("../.env", ".env"), extra="ignore")
 
     app_env: str = "development"
-    # Local default needs no database server. Production sets a PostgreSQL URL (db-setup.sql).
-    database_url: str = "sqlite:///./cargonex.db"
+    # Local default needs no database server. The absolute path keeps SQLite stable whether
+    # Uvicorn is started from backend/, the workspace root, or another directory.
+    database_url: str = DEFAULT_SQLITE_URL
     frontend_origin: str = "http://localhost:5173"
     docs_enabled: bool = False
 
