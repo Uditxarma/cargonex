@@ -1,5 +1,6 @@
 # Production and demo: Nginx (React build + /api proxy + TLS) and the backend.
-# Prod uses RDS, so there is no database here. The demo can run Postgres on the same EC2:
+# Production PostgreSQL may run on the VM host (host.docker.internal) or on RDS.
+# The demo can run Postgres in Compose on the same EC2:
 #   docker compose -f docker-compose.prod.yml --profile demo up -d
 # .env is written from SSM Parameter Store at start-up (see docs/DEPLOY.md).
 services:
@@ -8,14 +9,32 @@ services:
     env_file: .env
     restart: unless-stopped
     expose: ["8000"]
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
+    networks: [app]
     volumes:
       - storage:/app/storage  # only used when STORAGE_BACKEND=local (demo)
+    healthcheck:
+      test:
+        - CMD
+        - python
+        - -c
+        - "from urllib.request import urlopen; urlopen('http://127.0.0.1:8000/api/v1/health', timeout=3)"
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 20s
+    environment:
+      APP_ENV: ${APP_ENV:-production}
 
   nginx:
     build: ./frontend
     restart: unless-stopped
-    depends_on: [backend]
+    depends_on:
+      backend:
+        condition: service_healthy
     ports: ["80:80", "443:443"]
+    networks: [app]
     environment:
       DOMAIN: ${DOMAIN:?set DOMAIN in the shell or .env}
     volumes:
@@ -31,8 +50,15 @@ services:
       POSTGRES_USER: cargonex
       POSTGRES_PASSWORD: ${DEMO_DB_PASSWORD:-}  # required for --profile demo
       POSTGRES_DB: cargonex
+    networks: [app]
     volumes:
       - pgdata:/var/lib/postgresql/data
+
+networks:
+  app:
+    ipam:
+      config:
+        - subnet: ${DOCKER_APP_SUBNET:-172.30.0.0/24}
 
 volumes:
   storage:

@@ -40,10 +40,25 @@ class Settings(BaseSettings):
 
     @model_validator(mode="after")
     def real_secret_outside_dev(self) -> "Settings":
+        if self.app_env not in {"development", "demo", "production"}:
+            raise ValueError("APP_ENV must be development, demo, or production.")
         if self.app_env != "development" and (
-            self.jwt_secret == DEV_JWT_SECRET or len(self.jwt_secret) < 32
+            self.jwt_secret == DEV_JWT_SECRET
+            or self.jwt_secret.startswith("REPLACE_")
+            or len(self.jwt_secret) < 32
         ):
             raise ValueError("Set JWT_SECRET to 32+ random characters outside development.")
+        if self.storage_backend not in {"local", "s3"}:
+            raise ValueError("STORAGE_BACKEND must be either 'local' or 's3'.")
+        if self.storage_backend == "s3" and not self.s3_bucket.strip():
+            raise ValueError("Set S3_BUCKET when STORAGE_BACKEND=s3.")
+        if self.app_env == "production":
+            if not self.database_url.startswith("postgresql+psycopg://"):
+                raise ValueError("Production requires a PostgreSQL DATABASE_URL.")
+            if not self.frontend_origin.startswith("https://"):
+                raise ValueError("Production FRONTEND_ORIGIN must use HTTPS.")
+            if self.docs_enabled:
+                raise ValueError("API docs must be disabled in production.")
         return self
 
 

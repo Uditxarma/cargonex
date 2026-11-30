@@ -1,5 +1,11 @@
+import csv
+import io
+import uuid
+
 from fastapi.testclient import TestClient
 
+from app.db import SessionLocal
+from app.models.lists import Customer
 from tests.conftest import login, make_company, make_user
 from tests.factories import (
     API,
@@ -187,3 +193,18 @@ def test_board_listing_and_summary_search(client: TestClient) -> None:
     assert client.get(f"{API}/loads?q=1001").json()["total"] == 1
     assert client.get(f"{API}/loads?from=2026-11-21").json()["total"] == 0
     assert "load_number" in client.get(f"{API}/loads/export.csv").text
+
+
+def test_csv_export_neutralizes_spreadsheet_formulas(client: TestClient) -> None:
+    _, _, lists = _dispatcher(client)
+    with SessionLocal() as db:
+        customer = db.get(Customer, uuid.UUID(lists.customer))
+        assert customer is not None
+        customer.name = '=HYPERLINK("https://example.test","open")'
+        db.commit()
+    create_load(client, lists, customer_ref="  =1+1")
+
+    rows = list(csv.reader(io.StringIO(client.get(f"{API}/loads/export.csv").text)))
+
+    assert rows[1][2] == "'=HYPERLINK(\"https://example.test\",\"open\")"
+    assert rows[1][3] == "'=1+1"

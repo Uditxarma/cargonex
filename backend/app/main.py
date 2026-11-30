@@ -1,11 +1,15 @@
 from collections.abc import Awaitable, Callable
 
-from fastapi import APIRouter, FastAPI, Request, Response
+from fastapi import APIRouter, Depends, FastAPI, HTTPException, Request, Response
 from fastapi.exceptions import RequestValidationError
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
+from sqlalchemy import text
+from sqlalchemy.exc import SQLAlchemyError
+from sqlalchemy.orm import Session
 
 from app.config import settings
+from app.db import get_db
 from app.routers import (
     accounting,
     auth,
@@ -64,8 +68,12 @@ api = APIRouter(prefix="/api/v1")
 
 
 @api.get("/health")
-def health() -> dict[str, str]:
-    # ponytail: liveness only, no DB ping; add one if the load balancer should drain on DB loss
+def health(db: Session = Depends(get_db)) -> dict[str, str]:
+    # Readiness check: don't report healthy until the configured database is reachable.
+    try:
+        db.execute(text("SELECT 1"))
+    except SQLAlchemyError:
+        raise HTTPException(status_code=503, detail="Database is unavailable.") from None
     return {"status": "ok"}
 
 

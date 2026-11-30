@@ -1,4 +1,4 @@
-# Deploying CARGONEX on AWS
+# Deploying CARGONEX on a Cloud VM
 
 Two separate environments, never mixed:
 
@@ -9,6 +9,11 @@ Two separate environments, never mixed:
 | Files | private S3 bucket `cargonex-prod-files` | private S3 bucket `cargonex-demo-files` (or local disk) |
 | Who can reach it | public (clients sign in from anywhere) | public, for presentations |
 | `APP_ENV` | `production` | `demo` |
+
+This guide's AWS production profile uses RDS. If PostgreSQL must run directly on the same VM
+as the Docker containers, follow **PostgreSQL on the VM host** below instead of the RDS
+instructions. The Compose file keeps port 5432 unpublished and connects the backend through
+`host.docker.internal`. For a multi-VM or higher-availability setup, prefer private RDS.
 
 Commands below use `prod`. For the demo, replace `prod` with `demo` and follow the notes marked **demo**.
 Set these once in your shell:
@@ -37,9 +42,12 @@ export MAIL_DOMAIN=example.com         # your domain (certificate contact addres
        { "Effect": "Allow", "Action": ["s3:GetObject", "s3:PutObject", "s3:DeleteObject"],
          "Resource": "arn:aws:s3:::cargonex-prod-files/*" },
        { "Effect": "Allow", "Action": ["ssm:GetParametersByPath"],
-         "Resource": "arn:aws:ssm:*:*:parameter/cargonex/prod" },
-       { "Effect": "Allow", "Action": ["route53:ListHostedZones", "route53:GetChange",
-         "route53:ChangeResourceRecordSets"], "Resource": "*" }
+         "Resource": "arn:aws:ssm:*:*:parameter/cargonex/prod/*" },
+       { "Effect": "Allow", "Action": ["route53:ListHostedZones"], "Resource": "*" },
+       { "Effect": "Allow", "Action": ["route53:GetChange"],
+         "Resource": "arn:aws:route53:::change/*" },
+       { "Effect": "Allow", "Action": ["route53:ChangeResourceRecordSets"],
+         "Resource": "arn:aws:route53:::hostedzone/REPLACE_WITH_ZONE_ID" }
      ]
    }
    ```
@@ -55,7 +63,56 @@ export MAIL_DOMAIN=example.com         # your domain (certificate contact addres
    sudo usermod -aG docker ubuntu && newgrp docker
    ```
 
-## 2. Database (prod: RDS)
+    Membership in the `docker` group is effectively root access. Restrict shell/SSM access to
+    trusted operators and do not give application users access to the Docker socket.
+
+## 2. PostgreSQL on the VM host (requested single-VM setup)
+
+Install and secure PostgreSQL 16 on the VM itself (not in the application Compose project).
+Create a dedicated database role and database; do not use the `postgres` superuser from the
+application. For example, run `sudo -u postgres createuser --pwprompt cargonex` and
+`sudo -u postgres createdb --owner=cargonex cargonex`. Enter the role password at the prompt
+and URL-encode any reserved characters in `DATABASE_URL`.
+
+Configure PostgreSQL to listen on localhost and the Docker host-gateway address. The mapping
+can be inspected with:
+
+```bash
+docker compose -f docker-compose.prod.yml run --rm --entrypoint python backend \
+  -c "import socket; print(socket.gethostbyname('host.docker.internal'))"
+```
+
+Docker's `host-gateway` mapping is configurable by the daemon. In `pg_hba.conf`, allow the
+application role/database only from the Compose subnet configured by
+`DOCKER_APP_SUBNET` (default `172.30.0.0/24`), using `scram-sha-256`. For example:
+
+```conf
+host    cargonex    cargonex    172.30.0.0/24    scram-sha-256
+```
+
+Reload/restart PostgreSQL after changing its configuration.
+Choose a non-overlapping subnet if the VM/VPC already uses that range. Do not publish or open
+port 5432 to the internet: allow it only from the Docker bridge/application subnet in the VM
+firewall, and keep the cloud security group inbound rules limited to 80/443.
+
+Set these in `.env`:
+
+```dotenv
+APP_ENV=production
+DATABASE_URL=postgresql+psycopg://cargonex:<url-encoded-password>@host.docker.internal:5432/cargonex
+DOCKER_APP_SUBNET=172.30.0.0/24
+FRONTEND_ORIGIN=https://tms.example.com
+DOCS_ENABLED=false
+STORAGE_BACKEND=local
+```
+
+Generate a unique secret with `openssl rand -base64 48`; set `JWT_SECRET` to that value and
+set `DOMAIN` to the exact public hostname. Start Compose only after PostgreSQL is accepting
+connections and the TLS certificate exists. On a single VM, the named `storage` volume and
+database are both local failure domains: schedule encrypted off-VM database and file backups,
+and test a restore. Private S3 storage is preferable when available.
+
+## 3. Database (AWS RDS alternative)
 
 ```bash
 aws rds create-db-subnet-group --db-subnet-group-name cargonex-prod \
@@ -77,11 +134,11 @@ aws rds create-db-instance --db-instance-identifier cargonex-prod \
 **demo**: skip RDS. Set `DEMO_DB_PASSWORD` and use
 `DATABASE_URL=postgresql+psycopg://cargonex:<DEMO_DB_PASSWORD>@db:5432/cargonex`.
 
-## 3. Files (S3)
+## 4. Files (S3)
 
 ```bash
-aws s3api create-bucket --bucket cargonex-$ENV-files --region $AWS_REGION
-# outside us-east-1 also add: --create-bucket-configuration LocationConstraint=$AWS_REGION
+aws s3api create-bucket --bucket cargonex-$ENV-files --region $AWS_REGION \
+  --create-bucket-configuration LocationConstraint=$AWS_REGION
 aws s3api put-public-access-block --bucket cargonex-$ENV-files \
   --public-access-block-configuration BlockPublicAcls=true,IgnorePublicAcls=true,BlockPublicPolicy=true,RestrictPublicBuckets=true
 aws s3api put-bucket-encryption --bucket cargonex-$ENV-files \
@@ -91,7 +148,7 @@ aws s3api put-bucket-encryption --bucket cargonex-$ENV-files \
 There are no access keys on the server. boto3 picks up the EC2 instance role on its own. Files are opened through
 5-minute presigned links.
 
-## 5. Secrets (SSM Parameter Store)
+## 5. Secrets (SSM Parameter Store; AWS deployments)
 
 One SecureString per variable under `/cargonex/$ENV/`. Use a **different `JWT_SECRET` per environment**.
 
@@ -103,7 +160,7 @@ put JWT_SECRET "$(openssl rand -base64 48)"
 put ACCESS_TOKEN_MINUTES 15
 put REFRESH_TOKEN_HOURS 8
 put FRONTEND_ORIGIN "https://$DOMAIN"
-put COOKIE_DOMAIN ''                       # blank = host-only cookie (recommended)
+# Omit COOKIE_DOMAIN for a host-only cookie (recommended).
 put STORAGE_BACKEND s3
 put S3_BUCKET cargonex-$ENV-files
 put AWS_REGION $AWS_REGION
@@ -142,8 +199,8 @@ echo 'docker compose -f /home/ubuntu/cargonex/docker-compose.prod.yml exec nginx
 
 ```bash
 git clone <your repo url> ~/cargonex && cd ~/cargonex
-# write .env (step 5), then:
-export DOMAIN=$(grep ^DOMAIN= .env | cut -d= -f2)
+# Copy .env.example to .env and replace every placeholder (or write it from SSM on AWS).
+chmod 600 .env
 docker compose -f docker-compose.prod.yml up -d --build             # demo: add --profile demo
 # Tables: either load db-setup.sql with psql, or let the app create the same schema:
 docker compose -f docker-compose.prod.yml exec backend python -m app.cli init-db
@@ -172,13 +229,17 @@ cd ~/cargonex && git pull
 docker compose -f docker-compose.prod.yml up -d --build
 ```
 
+Backend dependencies are installed from the committed `backend/uv.lock` with frozen resolution.
+When changing `backend/pyproject.toml`, regenerate and commit the lockfile with `uv lock`.
+
 There are no automatic migrations. If an update changes `db-setup.sql`, apply the matching
 `ALTER TABLE` statements to the database by hand before restarting (`init-db` only creates
 missing tables, it never changes existing ones).
 
 ## 9. Restoring a backup
 
-RDS keeps automated backups (step 2) and can restore to any second in that window. A restore always creates a **new** instance:
+For AWS RDS, automated backups (step 3) can restore to any second in the retention window.
+A restore always creates a **new** instance:
 
 ```bash
 aws rds restore-db-instance-to-point-in-time \
@@ -192,6 +253,12 @@ aws rds wait db-instance-available --db-instance-identifier cargonex-prod-restor
 Then point the `DATABASE_URL` parameter at the new endpoint, re-write `.env`, and run
 `docker compose -f docker-compose.prod.yml up -d` to restart the backend. Once you are satisfied, rename or delete the old instance.
 
+For PostgreSQL installed on the VM, schedule a daily `pg_dump -Fc cargonex` to encrypted
+off-VM storage and retain multiple generations. Restore drills should create a separate empty
+database and restore into that database before switching `DATABASE_URL`; never test a restore
+over the live database. Also encrypt the VM disk/snapshots and back up the named Docker
+`storage` volume (or enable versioning for S3).
+
 S3 files: turn on bucket versioning (`aws s3api put-bucket-versioning --bucket cargonex-$ENV-files --versioning-configuration Status=Enabled`)
 to be able to restore deleted or overwritten files.
 
@@ -204,4 +271,6 @@ to be able to restore deleted or overwritten files.
 - [ ] `DOCS_ENABLED=false`, `APP_ENV=production`, unique 32+ character `JWT_SECRET`
 - [ ] RDS not publicly accessible, encrypted, backups kept 7+ days
 - [ ] S3 Block Public Access on, SSE-S3 on, no access keys on the server
-- [ ] Nginx headers present (step 7 curl); `/api/v1/auth/login` and `/api/v1/public/signup` rate-limited (5/min per IP)
+- [ ] Nginx headers present (step 7 curl); `/api/v1/auth/login` is rate-limited (5/min per IP)
+- [ ] Port 5432 is not public; production uses PostgreSQL, HTTPS origin, a unique secret, and disabled API docs
+- [ ] Local Docker storage and VM-host PostgreSQL have encrypted off-VM backups with a tested restore

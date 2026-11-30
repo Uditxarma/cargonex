@@ -358,6 +358,15 @@ def _rows(db: Session, loads: list[Load], role: str) -> list[LoadRow]:
     return rows
 
 
+def _csv_safe(value: str | None) -> str:
+    """Keep spreadsheet applications from treating exported text as a formula."""
+    if value is None:
+        return ""
+    if value.lstrip(" \t\r\n")[:1] in ("=", "+", "-", "@"):
+        return "'" + value
+    return value
+
+
 class Filters:
     """Query parameters shared by the listing and the CSV export."""
 
@@ -417,12 +426,13 @@ def export_csv(
     ])  # fmt: skip
     for r in _rows(db, loads, ctx.role):
         writer.writerow([
-            r.load_number or "", LABELS[r.status], r.customer.name, r.customer_ref or "",
-            f"{r.origin.city}, {r.origin.state}" if r.origin else "",
-            f"{r.destination.city}, {r.destination.state}" if r.destination else "",
+            r.load_number or "", LABELS[r.status], _csv_safe(r.customer.name),
+            _csv_safe(r.customer_ref),
+            _csv_safe(f"{r.origin.city}, {r.origin.state}" if r.origin else ""),
+            _csv_safe(f"{r.destination.city}, {r.destination.state}" if r.destination else ""),
             r.pickup_date or "", r.delivery_date or "",
-            r.driver.name if r.driver else "",
-            r.truck_unit or "", f"{r.customer_total_cents / 100:.2f}",
+            _csv_safe(r.driver.name if r.driver else ""),
+            _csv_safe(r.truck_unit), f"{r.customer_total_cents / 100:.2f}",
             f"{r.margin_cents / 100:.2f}", r.invoice_number or "", r.invoice_status or "",
         ])  # fmt: skip
     return Response(
