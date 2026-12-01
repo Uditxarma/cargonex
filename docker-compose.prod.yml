@@ -1,19 +1,20 @@
-# Production and demo: Nginx (React build + /api proxy + TLS) and the backend.
-# Production PostgreSQL may run on the VM host (host.docker.internal) or on RDS.
-# The demo can run Postgres in Compose on the same EC2:
-#   docker compose -f docker-compose.prod.yml --profile demo up -d
-# .env is written from SSM Parameter Store at start-up (see docs/DEPLOY.md).
+# Production on a single Azure VM:
+#   - Nginx runs on the VM host (TLS, rate limiting, security headers); see deploy/nginx.conf.
+#   - PostgreSQL runs on the VM host; the backend reaches it via host.docker.internal.
+#   - This file runs only the backend (API) and frontend (static React build) containers.
+# Both ports are bound to 127.0.0.1, so only the host Nginx can reach them.
+#   docker compose -f docker-compose.prod.yml up -d --build
 services:
   backend:
     build: ./backend
     env_file: .env
     restart: unless-stopped
-    expose: ["8000"]
+    ports: ["127.0.0.1:8000:8000"]
     extra_hosts:
       - "host.docker.internal:host-gateway"
     networks: [app]
     volumes:
-      - storage:/app/storage  # only used when STORAGE_BACKEND=local (demo)
+      - storage:/app/storage  # uploaded files when STORAGE_BACKEND=local
     healthcheck:
       test:
         - CMD
@@ -27,39 +28,21 @@ services:
     environment:
       APP_ENV: ${APP_ENV:-production}
 
-  nginx:
+  frontend:
     build: ./frontend
     restart: unless-stopped
+    ports: ["127.0.0.1:8080:80"]
+    networks: [app]
     depends_on:
       backend:
         condition: service_healthy
-    ports: ["80:80", "443:443"]
-    networks: [app]
-    environment:
-      DOMAIN: ${DOMAIN:?set DOMAIN in the shell or .env}
-    volumes:
-      - ./deploy/nginx.conf:/etc/nginx/templates/default.conf.template:ro
-      - ./deploy/proxy_params:/etc/nginx/proxy_params_cargonex:ro
-      - /etc/letsencrypt:/etc/letsencrypt:ro
-
-  db:
-    image: postgres:16
-    profiles: [demo]
-    restart: unless-stopped
-    environment:
-      POSTGRES_USER: cargonex
-      POSTGRES_PASSWORD: ${DEMO_DB_PASSWORD:-}  # required for --profile demo
-      POSTGRES_DB: cargonex
-    networks: [app]
-    volumes:
-      - pgdata:/var/lib/postgresql/data
 
 networks:
   app:
     ipam:
       config:
+        # PostgreSQL's pg_hba.conf and the VM firewall allow port 5432 from this subnet only.
         - subnet: ${DOCKER_APP_SUBNET:-172.30.0.0/24}
 
 volumes:
   storage:
-  pgdata:

@@ -23,7 +23,8 @@ RUN useradd --system --uid 10001 cargonex && mkdir -p /app/storage && chown carg
 USER cargonex
 
 EXPOSE 8000
-# Only Nginx can reach this port (compose network), so trusting its X-Forwarded-For is safe;
-# it makes the audit log record the real client IP.
+# Compose publishes this port on 127.0.0.1 only, so just the host Nginx can reach it and
+# trusting its X-Forwarded-For is safe; it makes the audit log record the real client IP.
+# Never publish port 8000 on a public interface.
 CMD ["gunicorn", "app.main:app", "-k", "uvicorn_worker.UvicornWorker", "-w", "3", \
      "-b", "0.0.0.0:8000", "--forwarded-allow-ips", "*", "--access-logfile", "-", "--timeout", "60"]
